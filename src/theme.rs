@@ -153,8 +153,9 @@ impl Palette {
             text: Color32::from_rgb(0xf5, 0xf5, 0xf7),
             secondary: Color32::from_rgb(0xae, 0xae, 0xb2),
             dim: Color32::from_rgb(0xa4, 0xa4, 0xa9),
-            // Custom: the brighter green of WhatsApp's current dark theme in
-            // place of the Mac's system blue, with its near-black on it.
+            // Custom: the accent of WhatsApp's current dark theme
+            // (`--WDS-accent`, 33, 192, 99) in place of the Mac's system
+            // blue, with its near-black on it.
             accent: Color32::from_rgb(0x21, 0xc0, 0x63),
             accent_hover: Color32::from_rgb(0x25, 0xd3, 0x66),
             on_accent: Color32::from_rgb(0x0a, 0x10, 0x14),
@@ -584,11 +585,12 @@ pub const WHATSAPP_GREEN_LIGHT: [Color32; 2] = [
     Color32::from_rgb(0x1d, 0xaa, 0x61),
     Color32::from_rgb(0x12, 0x83, 0x4a),
 ];
-/// Custom: the same in the dark appearance, a little deeper so white reads
-/// on it: 4:1 at the top and 5.2:1 at the bottom.
+/// Custom: the same in the dark appearance: exactly the green of WhatsApp's
+/// own dark outgoing bubble (`--WDS-systems-bubble-surface-outgoing`,
+/// 20, 77, 55), flat from top to bottom. White reaches 9.8:1 on it.
 pub const WHATSAPP_GREEN_DARK: [Color32; 2] = [
-    Color32::from_rgb(0x17, 0x91, 0x4f),
-    Color32::from_rgb(0x10, 0x7c, 0x42),
+    Color32::from_rgb(0x14, 0x4d, 0x37),
+    Color32::from_rgb(0x14, 0x4d, 0x37),
 ];
 
 /// How opaque a vibrant theme's header is over the messages under it.

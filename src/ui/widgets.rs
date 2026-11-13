@@ -3042,9 +3042,15 @@ mod tests {
             let high = colour(at(0.0), palette.bubble_out);
             let low = colour(at(SCREEN.max - 34.0), palette.bubble_out);
             assert_eq!(colour(at(-200.0), palette.bubble_out), top);
-            assert!(high != low && low != top);
-            let lum = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
-            assert!(lum(low) < lum(high), "deeper toward the bottom");
+            if top == bottom {
+                // Custom: the dark balloon is WhatsApp's own green, the same
+                // from top to bottom.
+                assert_eq!((high, low), (top, top));
+            } else {
+                assert!(high != low && low != top);
+                let lum = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+                assert!(lum(low) < lum(high), "deeper toward the bottom");
+            }
             assert_eq!(colour(at(SCREEN.max + 200.0), palette.bubble_out), bottom);
             assert_eq!(colour(at(400.0), palette.bubble_in), palette.bubble_in);
         }
