@@ -183,9 +183,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         } else {
             ui.add_space(GAP);
         }
+        // Custom: Archived sits at the top, right under Chats, as a second
+        // inbox one click away, rather than among the bottom group.
+        let top: Vec<Destination> = [
+            Destination::Chats,
+            Destination::Archived,
+            Destination::Calls,
+        ]
+        .into_iter()
+        .filter(|destination| destination.offered(app))
+        .collect();
         let bottom: Vec<Destination> = [
             Destination::Starred,
-            Destination::Archived,
             Destination::Locked,
             Destination::Settings,
         ]
@@ -193,7 +202,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .filter(|destination| destination.offered(app))
         .collect();
         let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
-        let minimum = 2.0 * CELL
+        let minimum = top.len() as f32 * CELL
             + foot
             + if hidden {
                 CELL + GAP + MIN_AVATARS
@@ -210,7 +219,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 // the content keeps its minimum height and scrolls instead
                 // of leaving the bottom buttons beyond the window.
                 ui.set_height(height);
-                for destination in [Destination::Chats, Destination::Calls] {
+                for destination in top {
                     destination_button(app, ui, &palette, destination, CELL);
                 }
                 if hidden {
@@ -291,15 +300,22 @@ fn destination_button(
     let lit = destination.lit(app);
     let mut badge = 0;
     let (icon, stop, label) = match destination {
-        Destination::Chats => (
-            Icon::MessageCircle,
-            Stop::Chats,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Chats"),
-                super::keys::label("Ctrl+Shift+1")
-            ),
-        ),
+        Destination::Chats => {
+            // Custom: while the archive is on screen, the main list's unread
+            // chats show here, as the Archived count shows from the main list.
+            if app.show_archived {
+                badge = app.unread_chats(crate::model::ChatFilter::Unread) as u32;
+            }
+            (
+                Icon::MessageCircle,
+                Stop::Chats,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Chats"),
+                    super::keys::label("Ctrl+Shift+1")
+                ),
+            )
+        }
         Destination::Calls => (
             Icon::Phone,
             Stop::Calls,
