@@ -2223,9 +2223,8 @@ impl App {
         }
         crate::wallpaper::Look {
             color,
-            // Messages draws its conversations on a plain background.
-            doodles: self.settings.show_wallpaper
-                && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+            // Custom: the doodles show in the Messages style too.
+            doodles: self.settings.show_wallpaper,
             image: self
                 .account()
                 .settings
