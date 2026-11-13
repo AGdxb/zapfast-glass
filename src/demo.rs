@@ -25689,10 +25689,18 @@ mod rail_tests {
                 assert!(rail.contains_rect(*rect), "{macos}: {rect:?} in {rail:?}");
             }
             assert!(top[0].bottom() <= top[1].top());
-            // Starred heads the bottom group, a plate and a gap above
-            // Archived, or Settings when nothing is archived or locked.
-            let below = if Destination::Archived.offered(&app) {
-                destination_rect(&ctx, Destination::Archived)
+            // Custom: Archived sits in the top group, between Chats and
+            // Calls, so Starred heads the bottom group a plate and a gap
+            // above Locked, or Settings when nothing is locked.
+            if Destination::Archived.offered(&app) {
+                let archived = destination_rect(&ctx, Destination::Archived);
+                assert!(
+                    top[0].bottom() <= archived.top() && archived.bottom() <= top[1].top(),
+                    "{macos}: Archived between Chats and Calls: {archived:?}"
+                );
+            }
+            let below = if Destination::Locked.offered(&app) {
+                destination_rect(&ctx, Destination::Locked)
             } else {
                 settings
             };
