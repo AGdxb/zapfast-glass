@@ -143,7 +143,9 @@ impl Palette {
         Self {
             dark: true,
             window: Color32::from_rgb(0x1e, 0x1e, 0x1e),
-            panel: Color32::from_rgb(0x26, 0x26, 0x27),
+            // Custom: the chat list and rail in a black-grey, not macOS's
+            // mid grey.
+            panel: Color32::from_rgb(0x13, 0x13, 0x14),
             surface: Color32::from_rgb(0x32, 0x32, 0x34),
             surface_hover: Color32::from_rgb(0x3a, 0x3a, 0x3c),
             surface_active: Color32::from_rgb(0x46, 0x46, 0x49),
@@ -262,7 +264,13 @@ impl Palette {
     /// it a little; without one, it is the panel's own colour.
     pub fn sidebar(&self) -> Color32 {
         if self.vibrant() && crate::backdrop::active() {
-            self.panel.gamma_multiply(SIDEBAR_TINT)
+            // Custom: a dark sidebar covers more of the window's grey
+            // material, so it stays glass but reads as black-grey.
+            self.panel.gamma_multiply(if self.dark {
+                DARK_SIDEBAR_TINT
+            } else {
+                SIDEBAR_TINT
+            })
         } else {
             self.panel
         }
@@ -593,6 +601,9 @@ const LIGHT_PILL_TINT: f32 = 0.5;
 const CHAT_TINT: f32 = 0.82;
 /// How much of the panel colour tints a vibrant sidebar.
 const SIDEBAR_TINT: f32 = 0.35;
+/// Custom: the same in a dark vibrant palette: more of the panel's near
+/// black, less of the material's grey.
+const DARK_SIDEBAR_TINT: f32 = 0.7;
 /// How much black the rail lays over the chat list's colour in a light
 /// palette.
 const RAIL_SHADE: f32 = 0.05;
