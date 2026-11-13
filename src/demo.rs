@@ -21455,8 +21455,9 @@ mod tests {
         );
     }
 
+    /// Custom: a quote has no bar; its sender's name carries their colour.
     #[test]
-    fn a_quote_bar_takes_the_quoted_senders_colour() {
+    fn a_quote_names_its_sender_in_their_colour() {
         let mut app = app();
         apply_flags(&mut app, Some("quotes"));
         let ctx = egui::Context::default();
@@ -21476,7 +21477,7 @@ mod tests {
                 .sender
         };
         let palette = app.palette;
-        let bar = |sender: &str, bubble: egui::Color32| {
+        let ink = |sender: &str, bubble: egui::Color32| {
             crate::theme::readable_on(
                 bubble,
                 palette.sender(crate::util::hue(sender)),
@@ -21485,21 +21486,28 @@ mod tests {
             )
         };
         let expected = [
-            bar(&quoted("group-reply"), palette.bubble_in),
-            bar(&quoted("quote-own"), palette.bubble_out),
+            ink(&quoted("group-reply"), palette.bubble_in),
+            ink(&quoted("quote-own"), palette.bubble_out),
         ];
-        fn bars(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+        fn inks(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
             match shape {
-                egui::Shape::Rect(rect) if (rect.rect.width() - 4.0).abs() < 0.01 => {
-                    out.push(rect.fill)
+                egui::Shape::Text(text) => {
+                    out.push(text.fallback_color);
+                    out.extend(
+                        text.galley
+                            .job
+                            .sections
+                            .iter()
+                            .map(|section| section.format.color),
+                    );
                 }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| bars(shape, out)),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| inks(shape, out)),
                 _ => {}
             }
         }
         let mut drawn = Vec::new();
         for clipped in &shapes {
-            bars(&clipped.shape, &mut drawn);
+            inks(&clipped.shape, &mut drawn);
         }
         for colour in expected {
             assert!(drawn.contains(&colour), "{colour:?} not among {drawn:?}");

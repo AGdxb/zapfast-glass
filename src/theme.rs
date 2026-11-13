@@ -153,18 +153,19 @@ impl Palette {
             text: Color32::from_rgb(0xf5, 0xf5, 0xf7),
             secondary: Color32::from_rgb(0xae, 0xae, 0xb2),
             dim: Color32::from_rgb(0xa4, 0xa4, 0xa9),
-            // Custom: WhatsApp's green in place of the Mac's system blue,
-            // with the dark theme's near-black on it.
-            accent: Color32::from_rgb(0x00, 0xa8, 0x84),
-            accent_hover: Color32::from_rgb(0x06, 0xcf, 0x9c),
-            on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
+            // Custom: the brighter green of WhatsApp's current dark theme in
+            // place of the Mac's system blue, with its near-black on it.
+            accent: Color32::from_rgb(0x21, 0xc0, 0x63),
+            accent_hover: Color32::from_rgb(0x25, 0xd3, 0x66),
+            on_accent: Color32::from_rgb(0x0a, 0x10, 0x14),
             danger: Color32::from_rgb(0xff, 0x45, 0x3a),
             warning: Color32::from_rgb(0xff, 0xd6, 0x0a),
             overlay: Color32::from_rgb(0x2c, 0x2c, 0x2e),
             shadow: Color32::from_black_alpha(150),
             // Custom: nearer black than the window's grey, behind the doodles.
             chat: Color32::from_rgb(0x10, 0x10, 0x11),
-            bubble_in: MESSAGES_GRAY_DARK,
+            // Custom: others' bubbles a darker grey than Messages' own.
+            bubble_in: Color32::from_rgb(0x29, 0x29, 0x2b),
             bubble_out: WHATSAPP_GREEN_DARK[0],
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
@@ -186,10 +187,10 @@ impl Palette {
             text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
             secondary: Color32::from_rgb(0x5e, 0x5e, 0x63),
             dim: Color32::from_rgb(0x64, 0x64, 0x69),
-            // Custom: WhatsApp's light-theme green in place of the Mac's
-            // system blue, deepening on hover.
-            accent: Color32::from_rgb(0x00, 0x80, 0x69),
-            accent_hover: Color32::from_rgb(0x00, 0x6e, 0x5a),
+            // Custom: WhatsApp's current green, deep enough to read as text
+            // on white, in place of the Mac's system blue.
+            accent: Color32::from_rgb(0x12, 0x83, 0x4a),
+            accent_hover: Color32::from_rgb(0x0f, 0x7a, 0x40),
             on_accent: Color32::WHITE,
             danger: Color32::from_rgb(0xd7, 0x00, 0x15),
             warning: Color32::from_rgb(0xa0, 0x5a, 0x00),
@@ -576,17 +577,18 @@ pub const MESSAGES_BLUE_DARK: [Color32; 2] = [
     Color32::from_rgb(0x40, 0x9c, 0xff),
     Color32::from_rgb(0x00, 0x91, 0xff),
 ];
-/// Custom: your own bubbles in the Messages style, top and bottom, in
-/// WhatsApp's light-theme greens. White text on them, as on the blue.
+/// Custom: your own bubbles in the Messages style, top and bottom, in the
+/// vivid green of WhatsApp's current look rather than its older teal. White
+/// text on them, as on the blue: 3:1 at the top and 4.8:1 at the bottom.
 pub const WHATSAPP_GREEN_LIGHT: [Color32; 2] = [
-    Color32::from_rgb(0x00, 0xa8, 0x84),
-    Color32::from_rgb(0x00, 0x80, 0x69),
+    Color32::from_rgb(0x1d, 0xaa, 0x61),
+    Color32::from_rgb(0x12, 0x83, 0x4a),
 ];
-/// Custom: the same in the dark appearance, down to the green of WhatsApp's
-/// dark outgoing bubble. White reaches 5.6:1 at the top and 8:1 at the bottom.
+/// Custom: the same in the dark appearance, a little deeper so white reads
+/// on it: 4:1 at the top and 5.2:1 at the bottom.
 pub const WHATSAPP_GREEN_DARK: [Color32; 2] = [
-    Color32::from_rgb(0x01, 0x75, 0x61),
-    Color32::from_rgb(0x00, 0x5c, 0x4b),
+    Color32::from_rgb(0x17, 0x91, 0x4f),
+    Color32::from_rgb(0x10, 0x7c, 0x42),
 ];
 
 /// How opaque a vibrant theme's header is over the messages under it.
@@ -1811,16 +1813,16 @@ mod tests {
         }
     }
 
-    /// Custom: the Messages palettes' accent is WhatsApp's green, the same
-    /// as the WhatsApp-style palettes of each appearance.
+    /// Custom: the Messages palettes' accent is the green of WhatsApp's
+    /// current look, readable under what is drawn on it.
     #[test]
     fn messages_accent_is_whatsapp_green() {
         let light = Palette::messages_light();
-        assert_eq!(light.accent, Palette::light().accent);
-        assert_eq!(light.on_accent, Palette::light().on_accent);
+        assert_eq!(light.accent, Color32::from_rgb(0x12, 0x83, 0x4a));
+        assert!(contrast(light.on_accent, light.accent) >= 4.5);
         let dark = Palette::messages();
-        assert_eq!(dark.accent, Palette::dark().accent);
-        assert_eq!(dark.on_accent, Palette::dark().on_accent);
+        assert_eq!(dark.accent, Color32::from_rgb(0x21, 0xc0, 0x63));
+        assert!(contrast(dark.on_accent, dark.accent) >= 4.5);
     }
 
     /// Your own Messages bubbles follow a default Mac exactly rather than

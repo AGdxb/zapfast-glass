@@ -2504,8 +2504,9 @@ fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
     let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
         ui.set_width(ui.available_width().max(0.0));
         ui.horizontal(|ui| {
-            let (bar, _) = ui.allocate_exact_size(vec2(3.0, 34.0), Sense::hover());
-            ui.painter().rect_filled(bar, 2.0, palette.accent);
+            // Custom: a reply arrow, as the quote in a bubble has, not a bar.
+            let (arrow, _) = ui.allocate_exact_size(vec2(18.0, 34.0), Sense::hover());
+            theme::paint_icon(ui, Icon::Reply, arrow, 16.0, palette.accent);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.set_max_width((ui.available_width() - 40.0).max(0.0));
@@ -6152,17 +6153,15 @@ fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f3
     })
 }
 
-/// Width of a quote's accent bar.
-const QUOTE_BAR: f32 = 4.0;
-/// Corner radius of a quote.
-const QUOTE_RADIUS: u8 = 6;
+/// Custom: the reply arrow before a quote's sender.
+const QUOTE_ARROW: f32 = 13.0;
+/// Custom: the room between a quote and the message under it.
+const QUOTE_GAP: f32 = 4.0;
 
 /// Draws a stored quote and routes navigation to its source conversation.
 /// How a quoted reply is coloured inside its bubble.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct QuoteColours {
-    fill: Color32,
-    bar: Color32,
     name: Color32,
     text: Color32,
 }
@@ -6176,17 +6175,12 @@ struct QuoteColours {
 fn quote_colours(palette: &Palette, own: bool, tint: impl FnOnce() -> Color32) -> QuoteColours {
     if own && palette.bubbles == theme::BubbleStyle::Messages {
         return QuoteColours {
-            fill: Color32::WHITE.gamma_multiply(0.15),
-            bar: Color32::WHITE.gamma_multiply(0.6),
             name: Color32::WHITE,
-            text: Color32::WHITE.gamma_multiply(0.6),
+            text: Color32::WHITE.gamma_multiply(0.7),
         };
     }
-    let tint = tint();
     QuoteColours {
-        fill: palette.window.gamma_multiply(0.35),
-        bar: tint,
-        name: tint,
+        name: tint(),
         text: palette.secondary,
     }
 }
@@ -6241,43 +6235,29 @@ fn quote_block(
             3.0,
         )
     });
-    let response = Frame::new()
-        .fill(colours.fill)
-        .corner_radius(CornerRadius::same(QUOTE_RADIUS))
-        .inner_margin(Margin {
-            left: QUOTE_BAR as i8 + 7,
-            right: 10,
-            top: 5,
-            bottom: 6,
-        })
-        .show(ui, |ui| {
-            // Include frame margins in the settled width. Use a bounded,
-            // left-aligned layout because own bubbles inherit right-to-left flow.
-            let inner_width = (width - QUOTE_BAR - 17.0).max(0.0);
+    // Custom: no bar and no filled box. A reply arrow and the quoted
+    // sender's name in their colour, the quoted text dimmed under it, level
+    // with the message's own text. A bounded, left-aligned layout because own
+    // bubbles inherit right-to-left flow.
+    let response = ui
+        .allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 1.0;
             ui.allocate_ui_with_layout(
-                vec2(inner_width, 0.0),
-                Layout::top_down(Align::Min),
+                vec2(width, 0.0),
+                Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.set_width(inner_width);
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (arrow, _) =
+                        ui.allocate_exact_size(Vec2::splat(QUOTE_ARROW), Sense::hover());
+                    theme::paint_icon(ui, Icon::Reply, arrow, QUOTE_ARROW, colours.name);
                     widgets::rich_text(ui, &who, theme::semibold(12.5), colours.name);
-                    widgets::rich_text(ui, &summary, theme::regular(12.5), colours.text);
                 },
             );
+            widgets::rich_text(ui, &summary, theme::regular(12.5), colours.text);
+            ui.add_space(QUOTE_GAP);
         })
         .response;
-    // The bar runs the quote's full height along its rounded left edge.
-    let bar = Rect::from_min_size(response.rect.min, vec2(QUOTE_BAR, response.rect.height()));
-    ui.painter().rect_filled(
-        bar,
-        CornerRadius {
-            nw: QUOTE_RADIUS,
-            sw: QUOTE_RADIUS,
-            ne: 0,
-            se: 0,
-        },
-        colours.bar,
-    );
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             bubble_id(&view.chat.id, &message.id).with("quote"),
@@ -13305,16 +13285,13 @@ mod reaction_tests {
         for palette in [Palette::messages(), Palette::messages_light()] {
             let own = quote_colours(&palette.on_bubble(true), true, || tint);
             assert_eq!(own.name, Color32::WHITE);
-            assert_eq!(own.text, Color32::WHITE.gamma_multiply(0.6));
-            assert_eq!(own.bar, Color32::WHITE.gamma_multiply(0.6));
-            assert_eq!(own.fill, Color32::WHITE.gamma_multiply(0.15));
+            assert_eq!(own.text, Color32::WHITE.gamma_multiply(0.7));
             let theirs = quote_colours(&palette.on_bubble(false), false, || tint);
-            assert_eq!((theirs.name, theirs.bar), (tint, tint));
+            assert_eq!(theirs.name, tint);
         }
         for palette in [Palette::dark(), Palette::light()] {
             let own = quote_colours(&palette.on_bubble(true), true, || tint);
-            assert_eq!((own.name, own.bar), (tint, tint));
-            assert_eq!(own.fill, palette.window.gamma_multiply(0.35));
+            assert_eq!(own.name, tint);
         }
     }
 
