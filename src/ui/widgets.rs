@@ -1241,6 +1241,100 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
     highlight_card(ui, palette, rect.shrink2(vec2(8.0, 2.0)), color);
 }
 
+/// Custom: `row_highlight`, eased between hovered, selected and neither.
+pub fn eased_row_highlight(
+    ui: &Ui,
+    palette: &Palette,
+    id: egui::Id,
+    rect: Rect,
+    selected: bool,
+    hovered: bool,
+) {
+    eased_highlight_card(
+        ui,
+        palette,
+        id,
+        rect.shrink2(vec2(8.0, 2.0)),
+        selected,
+        hovered,
+    );
+}
+
+/// Custom: `highlight_card`, eased between hovered, selected and neither
+/// over the style's animation time. `id` keeps the two fades; a card seen
+/// for the first time is drawn as it is, without a fade.
+pub fn eased_highlight_card(
+    ui: &Ui,
+    palette: &Palette,
+    id: egui::Id,
+    card: Rect,
+    selected: bool,
+    hovered: bool,
+) {
+    let selected = ui.ctx().animate_bool(id.with("selected-ease"), selected);
+    let hovered = ui.ctx().animate_bool(id.with("hovered-ease"), hovered);
+    let opacity = selected.max(hovered);
+    if opacity <= 0.0 {
+        return;
+    }
+    let radius = CornerRadius::same(theme::RADIUS + 2);
+    if palette.vibrant() {
+        let strength =
+            selected * theme::TINT_SELECTED + (1.0 - selected) * hovered * theme::TINT_HOVER;
+        ui.painter()
+            .rect_filled(card, radius, palette.tint(strength));
+        return;
+    }
+    let color = palette
+        .surface_hover
+        .lerp_to_gamma(palette.surface_active, selected);
+    let mut shadow = palette.bubble_shadow();
+    shadow.color = shadow.color.gamma_multiply(0.6 * opacity);
+    ui.painter().add(shadow.as_shape(card, radius));
+    ui.painter().rect_filled(
+        card.translate(vec2(0.0, -theme::RAISED_EDGE)),
+        radius,
+        palette.raised_edge(color).gamma_multiply(opacity),
+    );
+    ui.painter()
+        .rect_filled(card, radius, color.gamma_multiply(opacity));
+}
+
+/// Custom: how far in, up to 1 and eased out, whatever is drawn under `id`
+/// has come since `key` last changed. It starts partly in, never blank, so
+/// the first frame after a change already shows its content. The first sight
+/// of `id` is fully in: only a change animates. Asks for frames until it is
+/// done.
+pub fn appear(ctx: &egui::Context, id: egui::Id, key: u64, seconds: f32) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let started = match ctx.data(|data| data.get_temp::<(u64, f64)>(id)) {
+        Some((seen, started)) if seen == key => started,
+        Some(_) => {
+            ctx.data_mut(|data| data.insert_temp(id, (key, now)));
+            now
+        }
+        None => {
+            ctx.data_mut(|data| data.insert_temp(id, (key, f64::NEG_INFINITY)));
+            f64::NEG_INFINITY
+        }
+    };
+    let progress = ((now - started) / f64::from(seconds)).clamp(0.0, 1.0) as f32;
+    if progress < 1.0 {
+        ctx.request_repaint();
+    }
+    let eased = 1.0 - (1.0 - progress).powi(3);
+    APPEAR_FROM + (1.0 - APPEAR_FROM) * eased
+}
+
+/// Custom: the opacity [`appear`] starts from.
+const APPEAR_FROM: f32 = 0.25;
+
+/// Custom: a key for [`appear`] from anything hashable.
+pub fn appear_key(value: impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
+}
+
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
 /// hovered plates look as the selected and hovered chat rows do.
 pub fn highlight_card(ui: &Ui, palette: &Palette, card: Rect, color: Color32) {

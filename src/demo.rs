@@ -12423,8 +12423,9 @@ mod tests {
         }
     }
 
+    /// Custom: a click on the chat's empty space lets go of the composer.
     #[test]
-    fn clicking_empty_conversation_space_returns_focus_to_the_composer() {
+    fn clicking_empty_conversation_space_lets_go_of_the_composer() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -12456,13 +12457,14 @@ mod tests {
         );
         render(&mut app, &ctx);
 
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(!ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
     }
 
     /// Most empty space in a chat is the strip beside a bubble, which takes
-    /// clicks before the background does; a click there refocuses too.
+    /// clicks before the background does; custom: a click there lets go of
+    /// the composer too.
     #[test]
-    fn clicking_beside_a_message_returns_focus_to_the_composer() {
+    fn clicking_beside_a_message_lets_go_of_the_composer() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -12486,9 +12488,9 @@ mod tests {
             })
             .expect("an incoming bubble with room beside it");
         let composer = egui::Id::new("composer-text");
-        ctx.memory_mut(|memory| memory.surrender_focus(composer));
+        app.focus_composer = true;
         render(&mut app, &ctx);
-        assert!(!ctx.memory(|memory| memory.has_focus(composer)));
+        assert!(ctx.memory(|memory| memory.has_focus(composer)));
 
         let at = egui::pos2(viewport.right() - 20.0, bubble.center().y);
         let pointer = |pressed| egui::Event::PointerButton {
@@ -12503,7 +12505,7 @@ mod tests {
             vec![egui::Event::PointerMoved(at), pointer(true), pointer(false)],
         );
         render(&mut app, &ctx);
-        assert!(ctx.memory(|memory| memory.has_focus(composer)));
+        assert!(!ctx.memory(|memory| memory.has_focus(composer)));
     }
 
     /// Our time or ticks open "Message info"; an incoming time opens nothing.
@@ -26104,9 +26106,20 @@ mod rail_tests {
     }
 
     /// The rail is one shade darker than the list in every palette, light,
-    /// dark and the Messages theme's.
+    /// dark and the Messages theme's. Custom: not on a Mac, where the two
+    /// share one colour behind the traffic lights.
     #[test]
     fn the_rail_is_a_shade_darker_than_the_list() {
+        if cfg!(target_os = "macos") {
+            for palette in [
+                crate::theme::Palette::light(),
+                crate::theme::Palette::dark(),
+                crate::theme::Palette::messages(),
+            ] {
+                assert_eq!(palette.rail(), palette.sidebar());
+            }
+            return;
+        }
         let luma = |color: egui::Color32| {
             u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b())
         };

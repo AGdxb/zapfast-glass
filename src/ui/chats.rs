@@ -908,6 +908,23 @@ fn starred_row(
 }
 
 fn list(app: &mut App, ui: &mut egui::Ui) {
+    // Custom: the list fades in when it changes to another one: the archive,
+    // a filter, the locked folder, starred messages, another account.
+    let shown = widgets::appear_key((
+        app.show_archived,
+        app.locked_folder_open(),
+        app.show_starred,
+        app.chat_filter as u8,
+        &app.account().id,
+    ));
+    let entering = widgets::appear(ui.ctx(), egui::Id::new("chat-list-appear"), shown, 0.2);
+    let opacity = ui.opacity();
+    ui.set_opacity(opacity * entering);
+    list_rows(app, ui);
+    ui.set_opacity(opacity);
+}
+
+fn list_rows(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     // Taken here so a send seen while the list is hidden cannot move it later.
     let to_top = std::mem::take(&mut app.scroll_chats_to_top);
@@ -1555,11 +1572,14 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         )
     });
     if ui.is_rect_visible(rect) {
-        if selected {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
-        } else if response.hovered() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
-        }
+        widgets::eased_row_highlight(
+            ui,
+            &palette,
+            response.id,
+            rect,
+            selected,
+            response.hovered(),
+        );
         let avatar_rect =
             Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
         let picture = app.avatar(&chat.id);

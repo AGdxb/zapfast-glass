@@ -1977,6 +1977,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         response.request_focus();
                                     }
                                 }
+                                // Custom: leaving the field ends "typing…"
+                                // for the other side at once.
+                                if response.lost_focus() {
+                                    app.actions.push(Action::Composing {
+                                        chat: chat.id.clone(),
+                                        composing: false,
+                                    });
+                                }
                                 if response.changed() {
                                     app.actions.push(Action::Composing {
                                         chat: chat.id.clone(),
@@ -3385,11 +3393,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     egui::style::ScrollAnimation::none(),
                 );
             }
-            // Keep ordinary conversation-space clicks useful: after reading,
-            // the next keystroke should go straight to the composer. Register
+            // Custom: a click on the chat's background lets go of the message
+            // field (egui gives up its focus) instead of taking it. Register
             // this before the message controls so text, links, media, and
             // selection interactions remain in front of the background.
-            let background = ui.interact(
+            ui.interact(
                 viewport,
                 ui.id().with(("message-background", &chat.id)),
                 Sense::click(),
@@ -3452,6 +3460,22 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 3.0;
+                    // Custom: a chat's messages fade in when it opens, and so
+                    // does a message that arrives at its end while it is open.
+                    let entering = widgets::appear(
+                        ui.ctx(),
+                        egui::Id::new("transcript-appear"),
+                        widgets::appear_key(&chat.id),
+                        0.18,
+                    );
+                    ui.set_opacity(entering);
+                    let newest = conversation.messages.last().map(|message| &message.id);
+                    let arriving = widgets::appear(
+                        ui.ctx(),
+                        egui::Id::new(("message-arrival", &chat.id)),
+                        widgets::appear_key(newest),
+                        0.22,
+                    );
                     if under > 0.0 {
                         ui.add_space(under);
                     }
@@ -3680,6 +3704,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 let band = selection.as_ref().map(|_| {
                                     (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
                                 });
+                                let fading =
+                                    arriving < 1.0 && newest.is_some_and(|id| row_contains(id));
+                                if fading {
+                                    ui.set_opacity(entering * arriving);
+                                }
                                 let response = if selection.is_some() {
                                     ui.horizontal_top(|ui| {
                                         ui.add_space(SELECT_GUTTER);
@@ -3714,6 +3743,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         &mut actions,
                                     )
                                 };
+                                if fading {
+                                    ui.set_opacity(entering);
+                                }
                                 if let Some((slot, top)) = flash {
                                     if row_is_anchor && response.is_some() {
                                         jump_since.set(Some(time));
@@ -4152,9 +4184,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(natural_id, measured));
                 ui.ctx().request_repaint();
-            }
-            if background.clicked() {
-                actions.push(Action::FocusComposer);
             }
             // A keyboard PgUp/PgDn/Home/End scroll moves by the next slice of
             // its eased distance each frame, as an instant scroll: relative
@@ -4731,7 +4760,14 @@ fn reaction_affordance(
                 .data_mut(|data| data.remove::<String>(album_target));
         }
     }
-    if ui.is_rect_visible(rect) && uncovered && revealed {
+    // Custom: the controls ease in and out beside the message.
+    let ease = ui
+        .ctx()
+        .animate_bool(bubble.id.with("controls-ease"), uncovered && revealed);
+    let drawn = ease > 0.0;
+    let opacity = ui.opacity();
+    ui.set_opacity(opacity * ease);
+    if ui.is_rect_visible(rect) && drawn {
         floating_circle(ui, &view.palette, rect, response.hovered());
         theme::paint_icon(
             ui,
@@ -4758,7 +4794,7 @@ fn reaction_affordance(
     }
     if reply_fits {
         let reply = ui.interact(reply_rect, bubble.id.with("reply"), Sense::CLICK);
-        if ui.is_rect_visible(reply_rect) && uncovered && revealed {
+        if ui.is_rect_visible(reply_rect) && drawn {
             floating_circle(ui, &view.palette, reply_rect, reply.hovered());
             theme::paint_icon(
                 ui,
@@ -4782,7 +4818,7 @@ fn reaction_affordance(
     }
     if forward_fits {
         let forward = ui.interact(forward_rect, bubble.id.with("forward"), Sense::CLICK);
-        if ui.is_rect_visible(forward_rect) && uncovered && revealed {
+        if ui.is_rect_visible(forward_rect) && drawn {
             floating_circle(ui, &view.palette, forward_rect, forward.hovered());
             theme::paint_icon(
                 ui,
@@ -4813,6 +4849,7 @@ fn reaction_affordance(
             }));
         }
     }
+    ui.set_opacity(opacity);
 }
 
 /// Where a message sits in its sender's run: whether it names the sender,
@@ -4904,10 +4941,9 @@ fn bubble(
     let previous = ui.ctx().data(|data| data.get_temp::<Rect>(id.with("rect")));
     if let Some(rect) = previous {
         let strip = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
+        // Custom: a click beside a bubble lets go of the message field
+        // instead of focusing it.
         let strip = ui.interact(strip, id.with("row"), Sense::click_and_drag());
-        if strip.clicked() {
-            actions.push(Action::FocusComposer);
-        }
         if strip.drag_started() {
             actions.push(Action::SweepMessages {
                 anchor: message.id.clone(),

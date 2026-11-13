@@ -376,11 +376,8 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        if lit {
-            widgets::highlight_card(ui, palette, plate, palette.surface_active);
-        } else if hovered {
-            widgets::highlight_card(ui, palette, plate, palette.surface_hover);
-        }
+        // Custom: the plate eases in and out.
+        widgets::eased_highlight_card(ui, palette, response.id, plate, lit, hovered);
         let tint = if lit || hovered {
             palette.text
         } else {

@@ -160,7 +160,8 @@ impl Palette {
             warning: Color32::from_rgb(0xff, 0xd6, 0x0a),
             overlay: Color32::from_rgb(0x2c, 0x2c, 0x2e),
             shadow: Color32::from_black_alpha(150),
-            chat: Color32::from_rgb(0x1e, 0x1e, 0x1e),
+            // Custom: nearer black than the window's grey, behind the doodles.
+            chat: Color32::from_rgb(0x10, 0x10, 0x11),
             bubble_in: MESSAGES_GRAY_DARK,
             bubble_out: WHATSAPP_GREEN_DARK[0],
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
@@ -273,6 +274,11 @@ impl Palette {
     /// opaque.
     pub fn rail(&self) -> Color32 {
         let sidebar = self.sidebar();
+        // Custom: on a Mac the traffic lights sit over the rail and the
+        // list's header at once, so the two share one colour there.
+        if cfg!(target_os = "macos") {
+            return sidebar;
+        }
         let shade = if self.dark {
             DARK_RAIL_SHADE
         } else {

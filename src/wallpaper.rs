@@ -104,13 +104,14 @@ pub fn doodle_ink(background: Color32) -> Color32 {
     let luma = 0.2126 * f32::from(background.r())
         + 0.7152 * f32::from(background.g())
         + 0.0722 * f32::from(background.b());
-    let (ink, step) = if luma - f32::from(DARK_INK) > f32::from(LIGHT_INK) - luma {
-        (DARK_INK, 23.2)
+    // Custom: on a dark background the doodles are about half as strong.
+    let (ink, step, faintest) = if luma - f32::from(DARK_INK) > f32::from(LIGHT_INK) - luma {
+        (DARK_INK, 23.2, 0.1)
     } else {
-        (LIGHT_INK, 38.0)
+        (LIGHT_INK, 19.0, 0.05)
     };
     let distance = (luma - f32::from(ink)).abs().max(1.0);
-    let alpha = (step / distance).clamp(0.1, 0.4);
+    let alpha = (step / distance).clamp(faintest, 0.4);
     Color32::from_rgba_unmultiplied(ink, ink, ink, (alpha * 255.0).round() as u8)
 }
 
@@ -454,15 +455,19 @@ mod tests {
                     over(background.g(), ink[1]),
                     over(background.b(), ink[2]),
                 );
+                // Custom: light doodles on a dark background are about half
+                // as strong as dark ones on a light background.
+                let least = if ink[0] == 255 { 15.0 } else { 20.0 };
                 assert!(
-                    (after - before).abs() >= 20.0,
+                    (after - before).abs() >= least,
                     "doodles fade into {background:?}: {before} to {after}"
                 );
             }
         }
-        // WhatsApp's own light and dark defaults keep their familiar look.
+        // WhatsApp's own light default keeps its familiar look; custom: the
+        // dark one's doodles are half as strong.
         assert_eq!(ink_alpha(doodle_ink(Color32::from_rgb(245, 241, 235))), 28);
-        assert_eq!(ink_alpha(doodle_ink(Color32::from_rgb(22, 23, 23))), 42);
+        assert_eq!(ink_alpha(doodle_ink(Color32::from_rgb(22, 23, 23))), 21);
     }
 
     fn ink_alpha(ink: Color32) -> u8 {
