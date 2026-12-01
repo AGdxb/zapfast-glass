@@ -20485,6 +20485,93 @@ mod tests {
         frame_with(&mut app, &ctx, vec![press(false)]);
     }
 
+    /// Custom: two fingers drawn to the right over a message reply to it
+    /// when let go, in every style; a pull too short, a swipe upwards, and a
+    /// swipe over the header do not, and the list stays put meanwhile.
+    #[test]
+    fn a_swipe_to_the_right_over_a_message_replies_to_it() {
+        use egui::TouchPhase::{End, Move, Start};
+        let swiped = |page: Option<&str>, step: egui::Vec2, steps: usize, on_header: bool| {
+            let mut app = app();
+            apply_flags(&mut app, page);
+            let chat = sample_ids()[0].to_owned();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..4 {
+                render(&mut app, &ctx);
+            }
+            let newest = app.conversations[&chat]
+                .messages
+                .last()
+                .expect("the chat has messages")
+                .id
+                .clone();
+            let bubble = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, &newest).with("rect"),
+                    )
+                })
+                .expect("the newest message is on screen");
+            let header = ctx
+                .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::header_rect_id()))
+                .expect("the header is drawn");
+            let pos = if on_header {
+                egui::pos2(header.center().x, header.top() + 12.0)
+            } else {
+                bubble.center()
+            };
+            let offset = |ctx: &egui::Context| {
+                ctx.data(|data| {
+                    data.get_temp::<(f32, f32)>(crate::ui::conversation::scroll_metrics_id(&chat))
+                })
+                .map(|(offset, _)| offset)
+            };
+            let before = offset(&ctx);
+            let wheel = |delta: egui::Vec2, phase| egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta,
+                phase,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), wheel(step, Start)],
+            );
+            for _ in 1..steps {
+                frame_with(&mut app, &ctx, vec![wheel(step, Move)]);
+            }
+            frame_with(&mut app, &ctx, vec![wheel(egui::Vec2::ZERO, End)]);
+            frame_with(&mut app, &ctx, Vec::new());
+            let moved = match (before, offset(&ctx)) {
+                (Some(before), Some(after)) => (after - before).abs(),
+                _ => 0.0,
+            };
+            (app.reply_to.map(|target| target.id), newest, moved)
+        };
+        for page in [None, Some("messages")] {
+            let (reply, newest, _) = swiped(page, egui::vec2(9.0, 0.6), 10, false);
+            assert_eq!(reply.as_deref(), Some(newest.as_str()), "{page:?}");
+            // Too short a pull only slips back, and the list, which its
+            // sideways drift would have scrolled, holds still under it.
+            let (reply, _, moved) = swiped(page, egui::vec2(9.0, 2.0), 4, false);
+            assert_eq!(reply, None, "{page:?}: a short pull");
+            assert!(
+                moved < 1.0,
+                "{page:?}: the list moved {moved} under a swipe"
+            );
+            // A scroll is a scroll, and a swipe to the left is nothing.
+            let (reply, ..) = swiped(page, egui::vec2(0.6, 9.0), 10, false);
+            assert_eq!(reply, None, "{page:?}: a scroll");
+            let (reply, ..) = swiped(page, egui::vec2(-9.0, 0.6), 10, false);
+            assert_eq!(reply, None, "{page:?}: a swipe to the left");
+            // Over the header no message is under the fingers.
+            let (reply, ..) = swiped(page, egui::vec2(9.0, 0.6), 10, true);
+            assert_eq!(reply, None, "{page:?}: over the header");
+        }
+    }
+
     /// Custom: a message you send rises into place: the rows ride up by its
     /// height for a fifth of a second, then nothing moves or asks for frames.
     /// A message from someone else, or any message while the system asks for

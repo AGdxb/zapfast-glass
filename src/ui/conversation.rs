@@ -405,6 +405,84 @@ fn header_veil(palette: &Palette, rect: Rect, ease: f32) -> egui::Shape {
 /// Custom: how long a message you send takes to rise into place.
 const RISE_SECONDS: f32 = 0.2;
 
+/// Custom: moves what `ui`'s layer has painted since `from` by `carry`, kept
+/// to `view`. Only the picture moves: nothing is laid out anew, so it suits
+/// a moment's motion (a message rising into place, a message pulled aside
+/// by a swipe) and nothing that must take clicks where it is drawn.
+///
+/// Each shape was clipped to `view` or to less. A clip that reached an edge
+/// of `view` still reaches it once moved, so what is carried in past that
+/// edge shows; no clip leaves `view`.
+fn carry_painted(
+    ui: &egui::Ui,
+    from: egui::layers::ShapeIdx,
+    carry: egui::emath::TSTransform,
+    view: Rect,
+) {
+    ui.ctx().graphics_mut(|graphics| {
+        let list = graphics.entry(ui.layer_id());
+        let to = list.next_idx();
+        for index in from.0..to.0 {
+            list.mutate_shape(egui::layers::ShapeIdx(index), |painted| {
+                let was = painted.clip_rect;
+                let mut clip = carry * was;
+                if was.top() <= view.top() + 0.5 {
+                    clip.min.y = view.top();
+                }
+                if was.bottom() >= view.bottom() - 0.5 {
+                    clip.max.y = view.bottom();
+                }
+                if was.left() <= view.left() + 0.5 {
+                    clip.min.x = view.left();
+                }
+                if was.right() >= view.right() - 0.5 {
+                    clip.max.x = view.right();
+                }
+                painted.clip_rect = clip.intersect(view);
+                painted.shape.transform(carry);
+            });
+        }
+    });
+}
+
+/// Custom: the round badge a swipe to reply draws beside the message it
+/// pulls aside: `pulled` points so far, lit once letting go would reply.
+fn swipe_badge(ui: &egui::Ui, palette: &Palette, bubble: Rect, pulled: f32, armed: bool) {
+    let progress = (pulled / super::swipe::REPLY_AT).clamp(0.0, 1.0);
+    if progress <= 0.05 {
+        return;
+    }
+    // It trails the bubble's edge, growing as the pull nears a reply.
+    let radius = SWIPE_BADGE / 2.0 * (0.6 + 0.4 * progress);
+    let center = pos2(
+        bubble.left() + pulled - SWIPE_BADGE / 2.0 - 8.0,
+        bubble.center().y,
+    );
+    let (fill, ink) = if armed {
+        (palette.accent, palette.on_accent)
+    } else {
+        (palette.overlay, palette.secondary)
+    };
+    ui.painter()
+        .circle_filled(center, radius, fill.gamma_multiply(progress));
+    theme::paint_icon(
+        ui,
+        Icon::Reply,
+        Rect::from_center_size(center, Vec2::splat(radius * 1.15)),
+        radius * 1.15,
+        ink.gamma_multiply(progress),
+    );
+}
+
+/// Custom: the message a swipe to reply is pulling aside in `chat`, while it
+/// is shown pulled.
+fn swiped_row_id(chat: &ChatId) -> egui::Id {
+    egui::Id::new(("message-swipe-row", chat))
+}
+
+/// Custom: how wide the badge of a swipe to reply is, fully grown.
+const SWIPE_BADGE: f32 = 28.0;
+
 /// Custom: what a chat's message list remembers from one pass to the next to
 /// let a message you send rise into place: where its newest row was last
 /// shown, and the rise under way, if one is.
@@ -3502,6 +3580,69 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         });
     let mut active_row = None;
     let mut cursor_drawn = false;
+    // Custom: swipe to reply. Two fingers drawn to the right over a message
+    // pull it aside; see `swipe`. It is fed before the list scrolls, which
+    // holds still for as long as a swipe lasts.
+    let swipe_id = egui::Id::new(("message-swipe", &chat.id));
+    let mut swipe = ui
+        .ctx()
+        .data(|data| data.get_temp::<super::swipe::Swipe>(swipe_id))
+        .unwrap_or_default();
+    let (wheels, swipe_pointer) = ui.input(|input| {
+        let wheels: Vec<super::swipe::Wheel> = input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::MouseWheel {
+                    unit, delta, phase, ..
+                } => Some(super::swipe::Wheel {
+                    delta: *delta,
+                    lifted: matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel),
+                    precise: *unit == egui::MouseWheelUnit::Point,
+                }),
+                _ => None,
+            })
+            .collect();
+        (wheels, input.pointer.hover_pos())
+    });
+    // Over the messages themselves: not the header or the composer floating
+    // over the list's ends, not a menu, and not while messages are picked
+    // or a reaction is being chosen.
+    let swipe_over = chat.can_send()
+        && selection.is_none()
+        && view.reaction.is_none()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && swipe_pointer.is_some_and(|pos| {
+            list.with_min_y(list.top() + under)
+                .with_max_y(list.bottom() - below)
+                .contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer.order == egui::Order::Background)
+                // A row of cards scrolls sideways itself: two fingers drawn
+                // across it turn its cards, as they always did.
+                && !ui
+                    .ctx()
+                    .data(|data| data.get_temp::<Vec<Rect>>(swipe_id.with("sideways")))
+                    .is_some_and(|rows| rows.iter().any(|row| row.contains(pos)))
+        });
+    // The rows that scroll sideways themselves, as drawn in this frame.
+    let mut sideways_rows = Vec::new();
+    if let Some(message) = swipe.feed(time, &wheels, swipe_over) {
+        actions.push(Action::Reply(message));
+    }
+    // The row being pulled, for its hover controls to step aside.
+    ui.ctx().data_mut(|data| match swipe.target() {
+        Some(row) if swipe.shown(time) > 0.0 => {
+            data.insert_temp(swiped_row_id(&chat.id), row.to_owned());
+        }
+        _ => data.remove::<String>(swiped_row_id(&chat.id)),
+    });
+    let swiping = swipe.holds_scroll();
+    if swiping {
+        ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+    }
     let wheel_over_list = ui.input(|input| {
         (input.smooth_scroll_delta.y != 0.0
             || input
@@ -3514,8 +3655,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                 .hover_pos()
                 .is_some_and(|pos| list.contains(pos))
     });
-    // The reaction bar holds the view still.
-    let carried = if view.reaction.is_some() {
+    // The reaction bar holds the view still, and so does a swipe.
+    let carried = if view.reaction.is_some() || swiping {
         0.0
     } else {
         carried
@@ -3853,6 +3994,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                             message_row_id(&chat.id, &message.id),
                             list_id,
                         );
+                        // Custom: where this row's painting begins, while a
+                        // swipe may pull it aside.
+                        let swiped_from =
+                            (swipe.wants_target() || swipe.target().is_some()).then(|| {
+                                ui.ctx().graphics(|graphics| {
+                                    graphics
+                                        .get(ui.layer_id())
+                                        .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+                                })
+                            });
                         let row = ui.scope_builder(
                             if hidden { builder.invisible() } else { builder },
                             |ui| {
@@ -4213,6 +4364,39 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                                 ui.unique_id()
                             },
                         );
+                        // Custom: a swipe takes the message under the pointer
+                        // as it begins, and pulls that row's picture aside
+                        // with a badge beside its bubble.
+                        if matches!(message.content, Content::Interactive { .. }) {
+                            sideways_rows.push(row.response.rect);
+                        }
+                        if let Some(from) = swiped_from {
+                            if swipe.wants_target()
+                                && can_reply(&message.content)
+                                && !matches!(message.content, Content::Interactive { .. })
+                                && swipe_pointer
+                                    .is_some_and(|pos| row.response.rect.y_range().contains(pos.y))
+                            {
+                                swipe.aim(&message.id);
+                            }
+                            let pulled = swipe.shown(time);
+                            if pulled > 0.0 && swipe.target().is_some_and(row_contains) {
+                                carry_painted(
+                                    ui,
+                                    from,
+                                    egui::emath::TSTransform::from_translation(vec2(pulled, 0.0)),
+                                    viewport,
+                                );
+                                let bubble = ui.ctx().data(|data| {
+                                    data.get_temp::<Rect>(
+                                        bubble_id(&chat.id, &message.id).with("rect"),
+                                    )
+                                });
+                                if let Some(bubble) = bubble {
+                                    swipe_badge(ui, &palette, bubble, pulled, swipe.armed());
+                                }
+                            }
+                        }
                         // Custom: where the rows a rise goes by end.
                         if rise
                             .moving
@@ -4402,6 +4586,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                     {
                         span.extent = row.to_owned();
                     }
+                    // Custom: a swipe that began over no message pulls none.
+                    if swipe.wants_target() {
+                        swipe.miss();
+                    }
                     // A pin made after the newest message keeps its notice at
                     // the end of the transcript.
                     for notice in &notices[placed..] {
@@ -4472,26 +4660,12 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             // Carried to where they are shown, and kept to the view: also
             // what was only painted past its edge and has not moved.
             if reach.is_some() || lifted.abs() > 0.01 {
-                let carry = egui::emath::TSTransform::from_translation(vec2(0.0, lifted));
-                ui.ctx().graphics_mut(|graphics| {
-                    let list = graphics.entry(ui.layer_id());
-                    let rows_to = list.next_idx();
-                    for index in rows_from.0..rows_to.0 {
-                        list.mutate_shape(egui::layers::ShapeIdx(index), |row| {
-                            // The view stays where it is: a row carried in
-                            // past its top or bottom edge shows there.
-                            let mut clip = carry * row.clip_rect;
-                            if row.clip_rect.top() <= viewport.top() + 0.5 {
-                                clip.min.y = viewport.top();
-                            }
-                            if row.clip_rect.bottom() >= viewport.bottom() - 0.5 {
-                                clip.max.y = viewport.bottom();
-                            }
-                            row.clip_rect = clip.intersect(viewport);
-                            row.shape.transform(carry);
-                        });
-                    }
-                });
+                carry_painted(
+                    ui,
+                    rows_from,
+                    egui::emath::TSTransform::from_translation(vec2(0.0, lifted)),
+                    viewport,
+                );
             }
             rise.newest = newest_message
                 .zip(newest_ends.get())
@@ -4549,6 +4723,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         });
     app.scroll_route
         .place(crate::app::ScrollPane::Messages, output.inner_rect);
+    // Custom: the swipe carries on in the next frame: at once while a
+    // message slips back, and once its gesture has gone quiet.
+    if let Some(wait) = swipe.next_frame(time) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    }
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(swipe_id, swipe);
+        data.insert_temp(swipe_id.with("sideways"), sideways_rows);
+    });
     ui.ctx().data_mut(|data| match text_selection {
         Some(span) => {
             data.insert_temp(text_selection_id, span);
@@ -4580,19 +4764,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         pos2(output.inner_rect.right() - 16.0, output.inner_rect.top()),
         output.inner_rect.right_bottom(),
     );
-    let reader_scrolled = ui.input(|input| {
-        input.smooth_scroll_delta.y != 0.0
-            || input
-                .raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
-            || (input.pointer.primary_down()
-                && input
-                    .pointer
-                    .interact_pos()
-                    .is_some_and(|pos| bar.contains(pos)))
-    });
+    // Custom: a swipe to reply is no scroll.
+    let reader_scrolled = !swiping
+        && ui.input(|input| {
+            input.smooth_scroll_delta.y != 0.0
+                || input
+                    .raw
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+                || (input.pointer.primary_down()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|pos| bar.contains(pos)))
+        });
     let complete = conversation.complete;
     let loading = conversation.loading_older;
     let fetching = conversation.fetching_phone;
@@ -4997,6 +5183,15 @@ fn reaction_affordance(
 ) {
     let bounds = ui.clip_rect().shrink(2.0);
     if bounds.width() < REACTION_AFFORDANCE_SIZE || bounds.height() < REACTION_AFFORDANCE_SIZE {
+        return;
+    }
+    // Custom: a message being pulled aside by a swipe has the swipe's own
+    // badge beside it, and these would only crowd it.
+    if ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(swiped_row_id(&view.chat.id)))
+        .is_some_and(|row| row == message.id)
+    {
         return;
     }
     // Only the part of the bubble on screen can be hovered. Anchoring to it
