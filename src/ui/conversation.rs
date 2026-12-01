@@ -115,9 +115,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
         let frost = floating.painter().add(egui::Shape::Noop);
         let veil = floating.painter().add(egui::Shape::Noop);
+        // Where the composer stood in the last frame takes the clicks that
+        // miss its controls, as the header does: a message scrolled under
+        // it is not opened by a click beside the field. Registered first,
+        // so every control of the composer stays in front of it.
+        let shield_id = egui::Id::new("chat-composer-shield");
+        if let Some(stood) = ui.ctx().data(|data| data.get_temp::<Rect>(shield_id)) {
+            floating.interact(stood.intersect(pane), shield_id, Sense::click());
+        }
         composer(app, &mut floating, &chat, None);
         let field_top = floating.available_rect_before_wrap().bottom();
         let below = (pane.bottom() - field_top).max(0.0);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(shield_id, pane.with_min_y(field_top)));
         if below > 0.0 {
             let foot = pane.with_min_y(field_top - FOOTER_TAIL);
             let ease = FOOTER_TAIL + below * FOOTER_EASE;

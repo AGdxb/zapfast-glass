@@ -699,11 +699,24 @@ impl Settings {
                     Self::default()
                 }
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::first_run(),
             Err(error) => {
                 log::warn!("could not read settings: {error}");
                 Self::default()
             }
+        }
+    }
+
+    /// Custom: what a first start, with no settings file yet, begins from.
+    /// This build's look lives in the Messages style, so it opens in it; and
+    /// it does not ask GitHub for the original project's releases, whose
+    /// installer would replace this build with the stock one. Both stay
+    /// ordinary settings, changed in Settings as ever.
+    pub fn first_run() -> Self {
+        Self {
+            theme: ThemeChoice::Messages,
+            check_for_updates: false,
+            ..Self::default()
         }
     }
 
@@ -979,12 +992,28 @@ mod tests {
         assert_eq!(Settings::default().theme, ThemeChoice::System);
 
         let dir = tempfile::tempdir().unwrap();
-        let missing_path = dir.path().join("missing-settings.json");
-        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::System);
-
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(Settings::load(&path).theme, ThemeChoice::System);
+    }
+
+    /// Custom: a first start, with no settings file at all, opens in the
+    /// Messages style this build is drawn for, and does not ask for the
+    /// original project's releases; a file that merely lacks the fields
+    /// keeps the stock defaults, so no existing setup changes.
+    #[test]
+    fn a_first_start_opens_in_messages_without_update_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Settings::load(&dir.path().join("missing-settings.json"));
+        assert_eq!(first.theme, ThemeChoice::Messages);
+        assert!(!first.check_for_updates);
+        assert!(!first.download_updates_automatically);
+
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let existing = Settings::load(&path);
+        assert_eq!(existing.theme, ThemeChoice::System);
+        assert!(existing.check_for_updates);
     }
 
     #[test]

@@ -48,6 +48,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     picker::release_gif_animations(app, ctx);
     // The message list sets it again when it is drawn with focus.
     app.messages_focused = false;
+    // Custom: the sidebar's slab is drawn again below while the list shows;
+    // a screen without it (locked, linking) has no slab and no gutter.
+    ctx.data_mut(|data| data.insert_temp(sidebar_floats_id(), false));
+    crate::backdrop::set_slab(None);
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
     // no toasts, and no shortcut reaches them.
     if app.app_lock.is_locked() {
@@ -298,9 +302,9 @@ fn slab(app: &App, ui: &egui::Ui, at: egui::layers::ShapeIdx) {
 /// Custom: the colour of the window around the sidebar's slab: the
 /// conversation's own background, so the slab floats over it.
 fn slab_surround(app: &App) -> egui::Color32 {
-    let conversation =
-        app.page == Page::Chats || (app.page == Page::Calls && app.current_chat().is_some());
-    if conversation {
+    // With no chat open the pane paints nothing, and neither does this: the
+    // slab then floats over the window's own material.
+    if matches!(app.page, Page::Chats | Page::Calls) && app.current_chat().is_some() {
         app.wallpaper().color
     } else {
         central_background(app)

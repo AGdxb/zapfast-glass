@@ -202,21 +202,22 @@ pub fn under_surfaces(ctx: &egui::Context, palette: &crate::theme::Palette) {
             }
             pop.1 = pass;
             let age = (now - pop.0) as f32;
-            let grown = if age < POP_SECONDS {
-                popping = true;
-                let scale = 1.0 - POP_SHRINK * (1.0 - spring(age));
-                let grown = egui::emath::TSTransform::new(pop.2.to_vec2() * (1.0 - scale), scale);
-                list.transform(grown);
-                grown
-            } else {
-                egui::emath::TSTransform::IDENTITY
-            };
             for (index, rect, radius, opacity) in found {
-                let lens = surface(palette, grown * rect, radius * grown.scaling).faded(opacity);
+                let lens = surface(palette, rect, radius).faded(opacity);
                 list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
                     let frame = std::mem::replace(&mut entry.shape, egui::Shape::Noop);
                     entry.shape = egui::Shape::Vec(vec![shape(lens), frame]);
                 });
+            }
+            // The pane grows with its surface: its callback's rectangle is
+            // scaled with the rest, and it is drawn where that lands.
+            if age < POP_SECONDS {
+                popping = true;
+                let scale = 1.0 - POP_SHRINK * (1.0 - spring(age));
+                list.transform(egui::emath::TSTransform::new(
+                    pop.2.to_vec2() * (1.0 - scale),
+                    scale,
+                ));
             }
         }
     });
@@ -580,13 +581,19 @@ impl Liquid {
         if w <= 0 || h <= 0 || clip.width_px <= 0 || clip.height_px <= 0 {
             return;
         }
-        let scale = info.pixels_per_point;
+        // Whatever moved or scaled the layer this pane was painted in (a
+        // sliding view, a menu growing open) moved the callback's rectangle
+        // with it: the pane is drawn where that rectangle now is, at its
+        // scale.
+        let grown = info.viewport.width() / (lens.rect.width() + 2.0 * MARGIN);
+        let middle = info.viewport.center();
+        let scale = info.pixels_per_point * grown;
         let screen_height = info.screen_size_px[1] as f32;
         // The pane's middle from the region's bottom left corner. The region
         // is clamped to the window; the pane may reach past it.
         let center = (
-            lens.rect.center().x * scale - x as f32,
-            screen_height - lens.rect.center().y * scale - y as f32,
+            middle.x * info.pixels_per_point - x as f32,
+            screen_height - middle.y * info.pixels_per_point - y as f32,
         );
         let half = (
             lens.rect.width() * scale / 2.0,
@@ -716,7 +723,7 @@ impl Liquid {
             gl.uniform_1_f32(at.shade.as_ref(), lens.shade);
             gl.uniform_1_f32(at.dark.as_ref(), if lens.dark { 1.0 } else { 0.0 });
             gl.uniform_1_f32(at.opacity.as_ref(), lens.opacity.clamp(0.0, 1.0));
-            gl.uniform_1_f32(at.pixel.as_ref(), scale);
+            gl.uniform_1_f32(at.pixel.as_ref(), info.pixels_per_point);
             gl.uniform_1_f32(at.backdrop.as_ref(), if lens.backdrop { 1.0 } else { 0.0 });
             gl.uniform_2_f32(
                 at.sharp_texel.as_ref(),
