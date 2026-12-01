@@ -458,6 +458,10 @@ pub struct Settings {
     pub auto_download: bool,
     /// Show the default doodle wallpaper behind conversations.
     pub show_wallpaper: bool,
+    /// Custom: the colour of your own bubbles in the Messages style, and of
+    /// the accent that goes with them, as red, green and blue. `None` is
+    /// WhatsApp's green.
+    pub bubble_color: Option<[u8; 3]>,
     /// Colour selected in the wallpaper picker.
     pub wallpaper_color: WallpaperColor,
     /// Colour selected for the dark wallpaper picker.
@@ -571,6 +575,7 @@ impl Default for Settings {
             send_typing: true,
             auto_download: true,
             show_wallpaper: true,
+            bubble_color: None,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,
             wallpaper_image: None,
@@ -995,6 +1000,25 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{}").unwrap();
         assert_eq!(Settings::load(&path).theme, ThemeChoice::System);
+    }
+
+    /// Custom: the bubble colour is saved and read back, and a file from
+    /// before it had one keeps WhatsApp's green.
+    #[test]
+    fn the_bubble_colour_round_trips_and_is_green_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(Settings::load(&path).bubble_color, None);
+        let chosen = Settings {
+            bubble_color: Some([0x17, 0x47, 0x7e]),
+            show_wallpaper: false,
+            ..Settings::default()
+        };
+        chosen.save(&path).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.bubble_color, Some([0x17, 0x47, 0x7e]));
+        assert!(!loaded.show_wallpaper);
     }
 
     /// Custom: a first start, with no settings file at all, opens in the

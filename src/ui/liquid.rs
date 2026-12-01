@@ -78,11 +78,6 @@ impl Lens {
         }
     }
 
-    /// The same pane, fainter or brighter under the pointer.
-    pub fn glowing(self, glow: f32) -> Self {
-        Self { glow, ..self }
-    }
-
     /// The same pane, faded.
     pub fn faded(self, opacity: f32) -> Self {
         Self {
@@ -108,13 +103,9 @@ const DARK_FILM: u8 = 20;
 /// How much white a light pane lays over what shows through it.
 const LIGHT_FILM: u8 = 150;
 
-/// Glass floating over a conversation: its soft shadow and the pane. Where
-/// the lens cannot be drawn, the flat tinted pill the theme had before it.
-pub fn glass(palette: &crate::theme::Palette, rect: Rect, radius: f32) -> egui::Shape {
-    glass_with(palette, Lens::floating(palette, rect, radius))
-}
-
-/// [`glass`] for a pane of the caller's own.
+/// Glass floating over a conversation: its soft shadow and the pane `lens`.
+/// Where the lens cannot be drawn, the flat tinted pill the theme had before
+/// it.
 pub fn glass_with(palette: &crate::theme::Palette, lens: Lens) -> egui::Shape {
     let radius = egui::CornerRadius::from(lens.radius.min(lens.rect.height() / 2.0));
     if !available() {
@@ -162,87 +153,27 @@ pub fn under_surfaces(ctx: &egui::Context, palette: &crate::theme::Palette) {
             .filter(|layer| layer.order != egui::Order::Background)
             .collect()
     });
-    let (now, pointer) = ctx.input(|input| (input.time, input.pointer.latest_pos()));
-    let pass = ctx.cumulative_pass_nr();
-    let moves = crate::motion::plays(ctx);
-    let pops_id = egui::Id::new("liquid-surface-pops");
-    let mut pops = ctx
-        .data(|data| data.get_temp::<Pops>(pops_id))
-        .unwrap_or_default();
-    let mut popping = false;
     ctx.graphics_mut(|graphics| {
         for layer in layers {
             let Some(list) = graphics.get_mut(layer) else {
                 continue;
             };
-            let found: Vec<(usize, Rect, f32, f32)> = list
+            let panes: Vec<(usize, Lens)> = list
                 .all_entries()
                 .enumerate()
                 .filter_map(|(index, entry)| {
                     let (rect, radius, opacity) = filmed(&entry.shape, film)?;
-                    Some((index, rect, radius, opacity))
+                    Some((index, surface(palette, rect, radius).faded(opacity)))
                 })
                 .collect();
-            let Some(&(_, first, ..)) = found.first() else {
-                continue;
-            };
-            // A surface that was not there in the last pass has just opened:
-            // it grows out of the point nearest the pointer, a little past
-            // its size and back.
-            let pop = pops
-                .0
-                .entry(layer)
-                .or_insert((f64::NEG_INFINITY, 0, first.center()));
-            if pop.1 + 1 < pass && moves {
-                *pop = (
-                    now,
-                    pass,
-                    pointer.map_or(first.center(), |at| first.clamp(at)),
-                );
-            }
-            pop.1 = pass;
-            let age = (now - pop.0) as f32;
-            for (index, rect, radius, opacity) in found {
-                let lens = surface(palette, rect, radius).faded(opacity);
+            for (index, lens) in panes {
                 list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
                     let frame = std::mem::replace(&mut entry.shape, egui::Shape::Noop);
                     entry.shape = egui::Shape::Vec(vec![shape(lens), frame]);
                 });
             }
-            // The pane grows with its surface: its callback's rectangle is
-            // scaled with the rest, and it is drawn where that lands.
-            if age < POP_SECONDS {
-                popping = true;
-                let scale = 1.0 - POP_SHRINK * (1.0 - spring(age));
-                list.transform(egui::emath::TSTransform::new(
-                    pop.2.to_vec2() * (1.0 - scale),
-                    scale,
-                ));
-            }
         }
     });
-    // Surfaces gone for a while are forgotten; one that returns opens anew.
-    pops.0.retain(|_, pop| pop.1 + 1 >= pass);
-    ctx.data_mut(|data| data.insert_temp(pops_id, pops));
-    if popping {
-        ctx.request_repaint();
-    }
-}
-
-/// When each floating surface's layer opened, the last pass it was seen in,
-/// and the point it grows from.
-#[derive(Clone, Default)]
-struct Pops(std::collections::HashMap<egui::LayerId, (f64, u64, egui::Pos2)>);
-
-/// How long a surface takes to open.
-const POP_SECONDS: f32 = 0.32;
-/// How much smaller than itself it starts.
-const POP_SHRINK: f32 = 0.08;
-
-/// How far a surface has opened after `seconds`: quickly, a little past its
-/// size, and back.
-fn spring(seconds: f32) -> f32 {
-    super::widgets::spring(seconds, 30.0, 0.62)
 }
 
 /// The pane under a surface that floats for a moment: it adds no film of

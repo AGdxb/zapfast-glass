@@ -78,26 +78,6 @@ pub fn idle_text_cursor(ui: &mut egui::Ui, user_input: bool) -> Option<CursorSty
     }
 }
 
-fn still_id() -> egui::Id {
-    egui::Id::new("motion-still")
-}
-
-/// Custom: whether the interface's own motion plays: rows riding up under a
-/// new message, a bubble growing into place, a highlight gliding between
-/// rows, a menu opening out of the pointer. All of it only decorates: with
-/// it off everything is drawn where it lies at once. Off where the system
-/// asks for reduced motion ([`set_still`]).
-pub fn plays(ctx: &egui::Context) -> bool {
-    !ctx.data(|data| data.get_temp::<bool>(still_id()).unwrap_or(false))
-}
-
-/// Custom: turns the interface's own motion off, or back on: for a system
-/// that asks for reduced motion, and for tests that click what was drawn in
-/// the frame before.
-pub fn set_still(ctx: &egui::Context, still: bool) {
-    ctx.data_mut(|data| data.insert_temp(still_id(), still));
-}
-
 /// Whether a screen reader, or another assistive client, reads the window.
 /// egui has no public flag, but it builds accessibility nodes only while
 /// AccessKit is active, and the root's node always exists then, so probing

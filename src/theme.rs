@@ -246,13 +246,85 @@ impl Palette {
     /// which the text on the bubble is checked. `None` elsewhere.
     pub fn bubble_out_gradient(&self) -> Option<(Color32, Color32)> {
         (self.bubbles == BubbleStyle::Messages).then(|| {
-            let [_, bottom] = if self.dark {
+            let [top, bottom] = if self.dark {
                 WHATSAPP_GREEN_DARK
             } else {
                 WHATSAPP_GREEN_LIGHT
             };
-            (self.bubble_out, bottom)
+            // Custom: a colour of the reader's own ([`Self::with_bubble_color`])
+            // has no second shade drawn for it: flat in the dark, as
+            // WhatsApp's own is, and shaded a little down the view in the
+            // light.
+            if self.bubble_out == top {
+                (self.bubble_out, bottom)
+            } else if self.dark {
+                (self.bubble_out, self.bubble_out)
+            } else {
+                (
+                    self.bubble_out,
+                    self.bubble_out.lerp_to_gamma(Color32::BLACK, 0.14),
+                )
+            }
         })
+    }
+
+    /// Custom: this palette with your own bubbles in `color`, and the accent
+    /// (buttons, badges, the lit chip, typing and online) in a brighter
+    /// shade of the same colour, so the interface stays one colour. `None`
+    /// keeps WhatsApp's green. The bubble is the colour as picked, only
+    /// darkened as far as the text on it needs to stay readable; only the
+    /// Messages style, which this build is drawn in, takes it.
+    pub fn with_bubble_color(mut self, color: Option<[u8; 3]>) -> Self {
+        let Some([r, g, b]) = color else {
+            return self;
+        };
+        if self.bubbles != BubbleStyle::Messages {
+            return self;
+        }
+        let picked = Color32::from_rgb(r, g, b);
+        // What is written on your own bubble: the text colour in the dark,
+        // white in the light, where the stock bubble stands at 3:1 under it.
+        let (ink, enough) = if self.dark {
+            (self.text, 4.5)
+        } else {
+            (Color32::WHITE, 3.0)
+        };
+        self.bubble_out = readable_on(ink, picked, Color32::BLACK, enough);
+        // The accent is read as text on the panels and under labels on
+        // buttons: the same hue, vivid, as bright as the palette needs.
+        let mut vivid = egui::ecolor::Hsva::from(picked);
+        // A grey stays a grey.
+        if vivid.s > 0.08 {
+            vivid.s = vivid.s.max(0.6);
+        }
+        vivid.v = if self.dark {
+            vivid.v.max(0.8)
+        } else {
+            vivid.v.min(0.62)
+        };
+        vivid.a = 1.0;
+        let vivid = Color32::from(vivid);
+        self.accent = if self.dark {
+            readable_on(self.panel, vivid, Color32::WHITE, 4.5)
+        } else {
+            readable_on(Color32::WHITE, vivid, Color32::BLACK, 4.5)
+        };
+        self.accent_hover = self.accent.lerp_to_gamma(
+            if self.dark {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            },
+            0.12,
+        );
+        let dark_ink = Color32::from_rgb(0x0a, 0x10, 0x14);
+        self.on_accent = if contrast(self.accent, dark_ink) >= contrast(self.accent, Color32::WHITE)
+        {
+            dark_ink
+        } else {
+            Color32::WHITE
+        };
+        self
     }
 
     /// Whether this is the Messages theme's glass: a frosted header, glass
@@ -268,20 +340,11 @@ impl Palette {
         if self.vibrant() && crate::backdrop::active() {
             // Custom: a dark sidebar covers more of the window's grey
             // material, so it stays glass but reads as black-grey.
-            // Over the platform's own glass, itself tinted black-grey, only
-            // a thin film of it.
-            self.panel
-                .gamma_multiply(match (self.dark, crate::backdrop::native_glass()) {
-                    // That glass goes flat and pale in a window that is not in
-                    // front, whatever its tint: more of the film keeps the
-                    // sidebar the same black-grey there.
-                    (true, true) => egui::lerp(
-                        DARK_GLASS_FILM_BEHIND..=DARK_GLASS_FILM,
-                        crate::backdrop::window_in_front(),
-                    ),
-                    (true, false) => DARK_SIDEBAR_TINT,
-                    (false, _) => SIDEBAR_TINT,
-                })
+            self.panel.gamma_multiply(if self.dark {
+                DARK_SIDEBAR_TINT
+            } else {
+                SIDEBAR_TINT
+            })
         } else {
             self.panel
         }
@@ -645,18 +708,24 @@ const SIDEBAR_TINT: f32 = 0.35;
 /// Custom: the same in a dark vibrant palette: more of the panel's near
 /// black, less of the material's grey.
 const DARK_SIDEBAR_TINT: f32 = 0.7;
-/// Custom: how much of the dark sidebar's colour lies over the platform's
-/// own glass (Liquid Glass, tinted in `macos::slab_glass`) where the window
-/// has it behind the sidebar's slab.
-const DARK_GLASS_FILM: f32 = 0.25;
+/// Custom: the bubble colours Settings offers beside WhatsApp's green, each
+/// with its name: deep shades of the same weight as that green, so white
+/// text reads on all of them. Any other colour can be picked there too.
+pub const BUBBLE_COLORS: &[(&str, [u8; 3])] = &[
+    ("Teal", [0x0f, 0x55, 0x60]),
+    ("Blue", [0x17, 0x47, 0x7e]),
+    ("Indigo", [0x33, 0x38, 0x8a]),
+    ("Purple", [0x53, 0x30, 0x8c]),
+    ("Pink", [0x7a, 0x26, 0x59]),
+    ("Red", [0x7c, 0x25, 0x30]),
+    ("Orange", [0x84, 0x45, 0x1a]),
+];
+
 /// Custom: how much of the overlay colour a menu or toast lays over the
 /// glass beneath it: enough to read on over any picture.
 const FLOATING_FILM: f32 = 0.66;
 /// The same in the light palette, where white glass turns opaque sooner.
 const LIGHT_FLOATING_FILM: f32 = 0.6;
-/// Custom: the same film while the window is not in front, measured to give
-/// the colour it has in front.
-const DARK_GLASS_FILM_BEHIND: f32 = 0.84;
 /// How much black the rail lays over the chat list's colour in a light
 /// palette.
 const RAIL_SHADE: f32 = 0.05;
@@ -1719,6 +1788,65 @@ mod tests {
             widths.iter().all(|width| (width - widths[0]).abs() < 0.01),
             "{widths:?}"
         );
+    }
+
+    /// Custom: a bubble colour of the reader's own recolours the Messages
+    /// style only, keeps the text on the bubble readable whatever was picked,
+    /// and brings an accent that reads on the panels with it.
+    #[test]
+    fn a_bubble_colour_recolours_messages_and_stays_readable() {
+        for stock in [Palette::messages(), Palette::messages_light()] {
+            assert_eq!(stock.with_bubble_color(None), stock);
+            let ink = if stock.dark {
+                stock.text
+            } else {
+                Color32::WHITE
+            };
+            let enough = if stock.dark { 4.5 } else { 3.0 };
+            let picks = BUBBLE_COLORS.iter().map(|(_, color)| *color).chain([
+                [255, 255, 255],
+                [255, 235, 60],
+                [10, 132, 255],
+                [0, 0, 0],
+                [128, 128, 128],
+            ]);
+            for color in picks {
+                let tinted = stock.with_bubble_color(Some(color));
+                assert!(
+                    contrast(tinted.bubble_out, ink) >= enough - 0.05,
+                    "{color:?} under its text"
+                );
+                let ground = if stock.dark {
+                    stock.panel
+                } else {
+                    Color32::WHITE
+                };
+                assert!(
+                    contrast(tinted.accent, ground) >= 4.45,
+                    "{color:?} as an accent"
+                );
+                assert!(
+                    contrast(tinted.accent, tinted.on_accent) >= 4.5,
+                    "{color:?} under a button's label"
+                );
+                // Nothing but the bubble and the accent moves.
+                assert_eq!(tinted.bubble_in, stock.bubble_in);
+                assert_eq!(tinted.chat, stock.chat);
+                let (top, _) = tinted.bubble_out_gradient().expect("a gradient");
+                assert_eq!(top, tinted.bubble_out);
+            }
+            // A preset dark enough already is the colour as picked.
+            if stock.dark {
+                let [r, g, b] = BUBBLE_COLORS[1].1;
+                assert_eq!(
+                    stock.with_bubble_color(Some([r, g, b])).bubble_out,
+                    Color32::from_rgb(r, g, b)
+                );
+            }
+        }
+        for stock in [Palette::dark(), Palette::light()] {
+            assert_eq!(stock.with_bubble_color(Some([10, 132, 255])), stock);
+        }
     }
 
     #[test]

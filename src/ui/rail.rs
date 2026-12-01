@@ -56,17 +56,7 @@ pub fn lights_overhang(ctx: &egui::Context) -> f32 {
     if !theme::macos_chrome(ctx) {
         return 0.0;
     }
-    (theme::traffic_light_inset(ctx) - WIDTH - gutter(ctx)).max(0.0)
-}
-
-/// Custom: the room at the rail's left while it floats on the sidebar's
-/// slab of glass, which keeps a gap from the window's edge. Zero otherwise.
-pub fn gutter(ctx: &egui::Context) -> f32 {
-    if super::sidebar_floats(ctx) {
-        super::SLAB_GAP
-    } else {
-        0.0
-    }
+    (theme::traffic_light_inset(ctx) - WIDTH).max(0.0)
 }
 
 /// A place the rail leads to.
@@ -168,22 +158,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let palette = app.palette;
     // Its own panel id: sharing the list's would hand that resizable panel
     // this narrow width, and it would save it as the list's width.
-    // Custom: on the sidebar's slab of glass the rail paints nothing of its
-    // own and keeps the slab's gap from the window's edge and its foot.
-    let floats = !hidden && super::sidebar_floats(ui.ctx());
     let panel = egui::Panel::left("chat-rail")
         .resizable(false)
-        .exact_size(WIDTH + gutter(ui.ctx()))
+        .exact_size(WIDTH)
         .show_separator_line(false)
-        .frame(if floats {
-            Frame::new().inner_margin(Margin {
-                left: super::SLAB_GAP as i8,
-                bottom: super::SLAB_GAP as i8,
-                ..Margin::ZERO
-            })
-        } else {
-            Frame::new().fill(palette.rail()).inner_margin(Margin::ZERO)
-        });
+        .frame(Frame::new().fill(palette.rail()).inner_margin(Margin::ZERO));
     let response = panel.show(ui, |ui| {
         // The avatars keep the spacing they always had; the rest is tight.
         let row_gap = ui.spacing().item_spacing.y;
@@ -397,19 +376,8 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        // Custom: the lit plate is one chip of glass that glides from the
-        // destination it was on.
-        widgets::gliding_highlight(
-            ui,
-            palette,
-            response.id,
-            plate,
-            lit,
-            hovered,
-            egui::Id::new("rail-selection"),
-            plate.top(),
-            destination as u64,
-        );
+        // Custom: the plate eases in and out.
+        widgets::eased_highlight_card(ui, palette, response.id, plate, lit, hovered);
         let tint = if lit || hovered {
             palette.text
         } else {

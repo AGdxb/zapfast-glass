@@ -373,6 +373,23 @@ fn sections(app: &App) -> Vec<Section> {
             }
         },
     );
+    // Custom: the doodles are one switch here as well as a box on the
+    // wallpaper page, and your own bubbles take a colour of your choosing.
+    appearance.toggle(
+        translated(locale, "Chat doodles"),
+        translated(locale, "The little drawings over the chat's background."),
+        |settings| &mut settings.show_wallpaper,
+    );
+    if app.settings.theme == ThemeChoice::Messages && app.settings.custom_theme.is_none() {
+        appearance.row(
+            translated(locale, "Bubble colour"),
+            translated(
+                locale,
+                "Your own messages, with the buttons and badges to match.",
+            ),
+            bubble_color_picker,
+        );
+    }
     appearance.row(
         translated(locale, "Zoom"),
         keyed(translated(
@@ -1232,6 +1249,111 @@ fn language_picker(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     theme::reveal_focus(&response.response);
+}
+
+/// Custom: how wide a bubble colour's round swatch is, ring included.
+const SWATCH: f32 = 24.0;
+/// Custom: the room between two swatches.
+const SWATCH_GAP: f32 = 5.0;
+/// Custom: the well beside them that opens the picker for any colour.
+const WELL: Vec2 = vec2(30.0, 18.0);
+
+/// Stable id of a bubble colour's swatch, for tests and the demo: `None` is
+/// WhatsApp's green.
+pub fn bubble_swatch_id(color: Option<[u8; 3]>) -> egui::Id {
+    egui::Id::new(("bubble-colour", color))
+}
+
+/// Custom: the colours your own bubbles can take: WhatsApp's green, the
+/// palette's other shades, and a well for any colour at all.
+fn bubble_color_picker(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let chosen = app.settings.bubble_color;
+    let stock = if palette.dark {
+        Palette::messages()
+    } else {
+        Palette::messages_light()
+    }
+    .bubble_out;
+    let count = theme::BUBBLE_COLORS.len() + 1;
+    let width = count as f32 * (SWATCH + SWATCH_GAP) + WELL.x;
+    // The row lays its control out from the right; these read from the left.
+    ui.allocate_ui_with_layout(
+        vec2(width, SWATCH + 4.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = SWATCH_GAP;
+            // egui's colour well takes the size of its other controls.
+            ui.spacing_mut().interact_size = WELL;
+            let green = crate::i18n::gettext(app.locale, "WhatsApp green");
+            if bubble_swatch(ui, &palette, None, stock, chosen.is_none(), &green) {
+                app.actions.push(Action::SetBubbleColor(None));
+            }
+            for (name, color) in theme::BUBBLE_COLORS {
+                let [r, g, b] = *color;
+                if bubble_swatch(
+                    ui,
+                    &palette,
+                    Some(*color),
+                    egui::Color32::from_rgb(r, g, b),
+                    chosen == Some(*color),
+                    &crate::i18n::gettext(app.locale, name),
+                ) {
+                    app.actions.push(Action::SetBubbleColor(Some(*color)));
+                }
+            }
+            // Any other colour, from egui's own picker.
+            let mut custom = chosen.unwrap_or([stock.r(), stock.g(), stock.b()]);
+            let before = custom;
+            ui.color_edit_button_srgb(&mut custom)
+                .on_hover_text(crate::i18n::gettext(app.locale, "Pick any colour"));
+            if custom != before {
+                app.actions.push(Action::SetBubbleColor(Some(custom)));
+            }
+        },
+    );
+}
+
+/// One round swatch, ringed while it is the colour in use. Returns whether
+/// it was clicked.
+fn bubble_swatch(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    color: Option<[u8; 3]>,
+    shown: egui::Color32,
+    selected: bool,
+    name: &str,
+) -> bool {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(SWATCH), Sense::hover());
+    let response = ui
+        .interact(rect, bubble_swatch_id(color), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, SWATCH / 2.0);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            ui.is_enabled(),
+            selected,
+            name,
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let center = rect.center();
+        ui.painter()
+            .circle_filled(center, SWATCH / 2.0 - 3.5, shown);
+        if selected {
+            ui.painter()
+                .circle_stroke(center, SWATCH / 2.0 - 1.0, Stroke::new(1.5, palette.text));
+        } else if response.hovered() {
+            ui.painter().circle_stroke(
+                center,
+                SWATCH / 2.0 - 1.0,
+                Stroke::new(1.0, palette.secondary),
+            );
+        }
+    }
+    response.on_hover_text(name).clicked()
 }
 
 /// Wallpaper colour picker and live preview.

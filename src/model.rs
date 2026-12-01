@@ -3305,6 +3305,9 @@ pub enum Action {
     SetCustomTheme(String),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),
+    /// Custom: your own bubbles' colour in the Messages style; `None` is
+    /// WhatsApp's green.
+    SetBubbleColor(Option<[u8; 3]>),
     /// Asks for an image to use as the chat wallpaper.
     PickWallpaperImage,
     /// Goes back to the wallpaper colour and deletes the copied image.

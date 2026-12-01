@@ -962,18 +962,6 @@ pub fn raised<R>(
 /// Custom: how round a menu is on glass: rounder than the flat themes'.
 const MENU_GLASS_RADIUS: u8 = 14;
 
-/// Custom: a pane of Liquid Glass behind a control that floats over a
-/// vibrant conversation, as faded as `ui` is. `glow` lights it under the
-/// pointer.
-pub fn glass(ui: &Ui, palette: &Palette, rect: Rect, radius: f32, glow: f32) {
-    ui.painter().add(super::liquid::glass_with(
-        palette,
-        super::liquid::Lens::floating(palette, rect, radius)
-            .glowing(glow)
-            .faded(ui.opacity()),
-    ));
-}
-
 /// Custom: how round a panel or dialog that floats over the window is: on
 /// glass, rounder than the flat themes' `flat`.
 pub fn floating_radius(palette: &Palette, flat: u8) -> CornerRadius {
@@ -1366,149 +1354,6 @@ pub fn appear(ctx: &egui::Context, id: egui::Id, key: u64, seconds: f32) -> f32 
     }
     let eased = 1.0 - (1.0 - progress).powi(3);
     APPEAR_FROM + (1.0 - APPEAR_FROM) * eased
-}
-
-/// Custom: where a gliding highlight paints this pass, when the list that
-/// holds it reserved a place beneath its rows; see [`reserve_glide`].
-fn glide_slot_id(group: egui::Id) -> egui::Id {
-    group.with("glide-slot")
-}
-
-/// Custom: reserves the place of `group`'s gliding highlight in what `ui`
-/// paints, so that it lies under every row drawn after this, wherever it is
-/// on its way between them.
-pub fn reserve_glide(ui: &Ui, group: egui::Id) {
-    let slot = ui.painter().add(egui::Shape::Noop);
-    let pass = ui.ctx().cumulative_pass_nr();
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(glide_slot_id(group), (slot, pass)));
-}
-
-/// How long a selection's highlight takes to glide to another row.
-const GLIDE_SECONDS: f32 = 0.6;
-/// The farthest it glides. A selection that moved farther appears in place.
-const GLIDE_REACH: f32 = 900.0;
-
-/// Custom: the highlight of the selected one of a `group` of rows, on a
-/// vibrant window: one chip of glass that glides from the row it was on to
-/// the row it is on now, on a spring, drawn out a little along its way as
-/// something liquid would be. `at` is where `card` stands in the group's own
-/// space (its top, plus what the list is scrolled by), so scrolling does not
-/// set it moving; `key` names the selected row. The row under the pointer
-/// gets the plain tint. Other themes keep [`eased_highlight_card`].
-#[allow(clippy::too_many_arguments)]
-pub fn gliding_highlight(
-    ui: &Ui,
-    palette: &Palette,
-    id: egui::Id,
-    card: Rect,
-    selected: bool,
-    hovered: bool,
-    group: egui::Id,
-    at: f32,
-    key: u64,
-) {
-    if !palette.vibrant() {
-        eased_highlight_card(ui, palette, id, card, selected, hovered);
-        return;
-    }
-    let ctx = ui.ctx();
-    let radius = f32::from(theme::RADIUS) + 4.0;
-    let hover = ctx.animate_bool(id.with("hovered-ease"), hovered && !selected);
-    if hover > 0.0 {
-        ui.painter()
-            .rect_filled(card, radius, palette.tint(theme::TINT_HOVER * hover));
-    }
-    if !selected {
-        return;
-    }
-    let now = ctx.input(|input| input.time);
-    let state_id = group.with("glide");
-    let moves = crate::motion::plays(ctx);
-    let (from, started) = match ctx.data(|data| data.get_temp::<(u64, f32, f32, f64)>(state_id)) {
-        Some((seen, _, from, started)) if seen == key => (from, started),
-        Some((_, was, ..)) if moves && (was - at).abs() <= GLIDE_REACH => (was - at, now),
-        _ => (0.0, f64::NEG_INFINITY),
-    };
-    ctx.data_mut(|data| data.insert_temp(state_id, (key, at, from, started)));
-    let gliding = (now - started) as f32;
-    let travel = if gliding < GLIDE_SECONDS {
-        ctx.request_repaint();
-        from * (1.0 - spring(gliding, 19.0, 0.74))
-    } else {
-        0.0
-    };
-    // Its trailing edge lags a little behind while it moves.
-    let stretch = travel.abs().min(40.0) * 0.2;
-    let mut pane = card.translate(vec2(0.0, travel));
-    if travel > 0.0 {
-        pane.max.y += stretch;
-    } else {
-        pane.min.y -= stretch;
-    }
-    let film = palette.tint(theme::TINT_SELECTED);
-    let shape = if super::liquid::available() {
-        super::liquid::shape(super::liquid::Lens {
-            tint: film,
-            frost: 0.0,
-            bend: 0.0,
-            bezel: radius,
-            rim: 0.55,
-            shade: 0.0,
-            backdrop: false,
-            ..super::liquid::Lens::floating(palette, pane, radius).faded(ui.opacity())
-        })
-    } else {
-        egui::Shape::rect_filled(pane, radius, film)
-    };
-    // Beneath the rows, where the list kept it a place this pass.
-    let slot = ctx
-        .data(|data| data.get_temp::<(egui::layers::ShapeIdx, u64)>(glide_slot_id(group)))
-        .filter(|(_, pass)| *pass == ctx.cumulative_pass_nr());
-    match slot {
-        Some((slot, _)) => ui.painter().set(slot, shape),
-        None => {
-            ui.painter().add(shape);
-        }
-    }
-}
-
-/// Custom: how many seconds ago `key` last changed under `id`. Infinite at
-/// the first sight of `id`, so only a change sets anything moving. It asks
-/// for no frames itself: a caller animating on it does.
-pub fn changed_ago(ctx: &egui::Context, id: egui::Id, key: u64) -> f32 {
-    let now = ctx.input(|input| input.time);
-    match ctx.data(|data| data.get_temp::<(u64, f64)>(id)) {
-        Some((seen, changed)) if seen == key => (now - changed) as f32,
-        Some(_) => {
-            ctx.data_mut(|data| data.insert_temp(id, (key, now)));
-            0.0
-        }
-        None => {
-            ctx.data_mut(|data| data.insert_temp(id, (key, f64::NEG_INFINITY)));
-            f32::INFINITY
-        }
-    }
-}
-
-/// Custom: how far a spring let go at 0 has come toward 1 after `seconds`:
-/// `speed` is its natural frequency in radians a second, and `damping` below
-/// 1 lets it run a little past 1 and settle back, as a thing with weight
-/// does. At 1 and above it only eases in.
-pub fn spring(seconds: f32, speed: f32, damping: f32) -> f32 {
-    if seconds <= 0.0 {
-        return 0.0;
-    }
-    if !seconds.is_finite() {
-        return 1.0;
-    }
-    let decay = (-damping.min(1.0) * speed * seconds).exp();
-    if damping < 1.0 {
-        let swing = speed * (1.0 - damping * damping).sqrt();
-        1.0 - decay * ((swing * seconds).cos() + damping * speed / swing * (swing * seconds).sin())
-    } else {
-        1.0 - decay * (1.0 + speed * seconds)
-    }
 }
 
 /// Custom: the opacity [`appear`] starts from.
@@ -2231,7 +2076,9 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
         let radius = CornerRadius::from(rect.height() / 2.0);
         if palette.vibrant() {
             // Glass over a vibrant conversation, as the header's.
-            glass(ui, palette, rect, rect.height() / 2.0, 0.0);
+            ui.painter().rect_filled(rect, radius, palette.glass());
+            ui.painter()
+                .rect_stroke(rect, radius, palette.glass_edge(), egui::StrokeKind::Inside);
             ui.painter().galley(
                 rect.center() - galley.size() / 2.0,
                 galley,

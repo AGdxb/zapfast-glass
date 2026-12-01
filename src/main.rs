@@ -811,14 +811,7 @@ impl Shell {
             28.0 / ctx.zoom_factor()
         };
         fastframe_titlebar::align_traffic_lights(frame, ctx, title_bar);
-        zapfast::backdrop::apply(frame, &app.palette, self.transparent, ctx.zoom_factor());
-        // Custom: the platform's glass behind the sidebar goes flat and pale
-        // in a window that is not in front; the sidebar's film thickens to
-        // keep its colour, easing between the two.
-        let in_front = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
-        zapfast::backdrop::set_window_in_front(
-            ctx.animate_bool(egui::Id::new("window-in-front"), in_front),
-        );
+        zapfast::backdrop::apply(frame, &app.palette, self.transparent);
         #[cfg(feature = "demo")]
         {
             // Keep requesting the configured screenshot size until it is applied.

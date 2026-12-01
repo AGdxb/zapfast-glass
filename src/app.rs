@@ -1557,7 +1557,9 @@ impl App {
             .cached_palette()
             .unwrap_or_else(|| match settings.theme {
                 ThemeChoice::Light => Palette::light(),
-                ThemeChoice::Messages => Palette::messages(),
+                ThemeChoice::Messages => {
+                    Palette::messages().with_bubble_color(settings.bubble_color)
+                }
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
@@ -7262,11 +7264,13 @@ impl App {
         };
         let palette = self.settings.cached_palette().unwrap_or_else(|| {
             if self.settings.theme == ThemeChoice::Messages {
+                // Custom: in the colour the reader chose for their bubbles.
                 if dark {
                     Palette::messages()
                 } else {
                     Palette::messages_light()
                 }
+                .with_bubble_color(self.settings.bubble_color)
             } else if dark {
                 Palette::dark()
             } else {
@@ -9674,6 +9678,11 @@ impl App {
             }
             Action::SetWallpaperDoodles(show) => {
                 self.settings.show_wallpaper = show;
+                self.mark_settings_dirty();
+            }
+            Action::SetBubbleColor(color) => {
+                // The palette follows at the next frame's theme pass.
+                self.settings.bubble_color = color;
                 self.mark_settings_dirty();
             }
             Action::PickWallpaperImage => self.backend.send(Command::PickWallpaperImage),

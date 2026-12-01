@@ -3236,6 +3236,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // Custom: a chat long enough to scroll under the floating glass.
             "glass" => glass_sample(app),
+            // Custom: your own bubbles in another colour, and without doodles.
+            "bubble-blue" => app.settings.bubble_color = Some(crate::theme::BUBBLE_COLORS[1].1),
+            "bubble-pink" => app.settings.bubble_color = Some(crate::theme::BUBBLE_COLORS[4].1),
+            "bubble-bright" => app.settings.bubble_color = Some([0x0a, 0x84, 0xff]),
+            "no-doodles" => app.settings.show_wallpaper = false,
             "quote-jump" => {
                 // A clicked quote has scrolled back to the message it quotes,
                 // which flashes.

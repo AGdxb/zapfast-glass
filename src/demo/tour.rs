@@ -1662,10 +1662,6 @@ mod tests {
         app.backend.record_demo_commands();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        // Custom: a message that has just arrived rides into place, and this
-        // test clicks the poll where it is drawn in the very next frames.
-        // Without animations it is drawn where it lies at once.
-        crate::motion::set_still(&ctx, true);
         let mut tour = Tour::new(None, None);
         let chat = app.open_chat.clone().unwrap();
         for multiple in [false, true] {

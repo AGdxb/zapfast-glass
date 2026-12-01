@@ -397,15 +397,6 @@ fn header_veil(palette: &Palette, rect: Rect, ease: f32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
-/// Custom: how long a message that just arrived takes to grow into place.
-const POP_SECONDS: f32 = 0.7;
-/// Custom: how much smaller than itself it starts.
-const POP_SHRINK: f32 = 0.16;
-/// Custom: how far below its place a chat's transcript starts as it opens.
-const OPEN_SETTLE: f32 = 12.0;
-/// Custom: how long the rows take to ride up when a message arrives.
-const SLIDE_SECONDS: f32 = 0.65;
-
 /// Custom: how far above the floating composer the frost and veil under it
 /// begin, easing in.
 const FOOTER_TAIL: f32 = 28.0;
@@ -486,35 +477,28 @@ const BUTTON_GAP: f32 = 10.0;
 /// most buttons (Back, two calls, Search and More), the avatar, and a name.
 const HEADER_MIN_CONTENT: f32 = 320.0;
 
-/// The round glass under one of a vibrant header's buttons. Custom: a bead
-/// of Liquid Glass that gathers light and swells a little under the pointer,
-/// and gives under a press.
-fn glass_button(ui: &egui::Ui, palette: &Palette, button: &egui::Response) -> egui::Shape {
-    let glow = ui
-        .ctx()
-        .animate_bool(button.id.with("glass-glow"), button.hovered());
-    let press = ui.ctx().animate_bool_with_time(
-        button.id.with("glass-press"),
-        button.is_pointer_button_down_on(),
-        0.09,
-    );
-    let size = BUTTON_GLASS * (1.0 + 0.05 * glow - 0.1 * press);
-    super::liquid::glass_with(
+/// The round glass under one of a vibrant header's buttons.
+fn glass_button(palette: &Palette, button: Rect) -> egui::Shape {
+    glass(
         palette,
-        super::liquid::Lens::floating(
-            palette,
-            Rect::from_center_size(button.rect.center(), Vec2::splat(size)),
-            size / 2.0,
-        )
-        .glowing(0.8 * glow + 0.6 * press),
+        Rect::from_center_size(button.center(), Vec2::splat(BUTTON_GLASS)),
+        BUTTON_GLASS / 2.0,
     )
 }
 
 /// Glass under a vibrant header's name or one of its buttons: the veil
 /// thickened where they sit, with a faint edge, as Messages floats them.
 fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
-    // Custom: Liquid Glass, a lens over the messages scrolling beneath it.
-    super::liquid::glass(palette, rect, radius)
+    let radius = CornerRadius::from(radius);
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, radius, palette.vibrant_pill(palette.chat)),
+        egui::Shape::rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, palette.text.gamma_multiply(0.08)),
+            egui::StrokeKind::Inside,
+        ),
+    ])
 }
 
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
@@ -758,7 +742,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     );
                     if palette.vibrant() {
                         ui.painter()
-                            .set(more_glass, glass_button(ui, &palette, &more));
+                            .set(more_glass, glass_button(&palette, more.rect));
                     }
                     let info_label = crate::i18n::gettext(app.locale, "Info");
                     let pin_label = if chat.pinned {
@@ -965,7 +949,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         );
                         if palette.vibrant() {
                             ui.painter()
-                                .set(call_glass, glass_button(ui, &palette, &call_button));
+                                .set(call_glass, glass_button(&palette, call_button.rect));
                         }
                         if call_button.clicked() {
                             app.actions.push(call);
@@ -986,7 +970,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             );
                             if palette.vibrant() {
                                 ui.painter()
-                                    .set(video_glass, glass_button(ui, &palette, &video));
+                                    .set(video_glass, glass_button(&palette, video.rect));
                             }
                             if video.clicked() {
                                 app.actions.push(Action::StartVideoCall(chat.id.clone()));
@@ -1019,7 +1003,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         .tab_stop(Stop::ChatSearch);
                         if palette.vibrant() {
                             ui.painter()
-                                .set(search_glass, glass_button(ui, &palette, &search));
+                                .set(search_glass, glass_button(&palette, search.rect));
                         }
                         if search.clicked() {
                             app.actions.push(if searching {
@@ -1054,7 +1038,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         .tab_stop(Stop::Back);
                         if palette.vibrant() {
                             ui.painter()
-                                .set(back_glass, glass_button(ui, &palette, &back));
+                                .set(back_glass, glass_button(&palette, back.rect));
                         }
                         ui.ctx()
                             .data_mut(|data| data.insert_temp(back_button_id(), back.rect));
@@ -3578,25 +3562,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             } else {
                 WHATSAPP_SIDE_MARGIN
             };
-            // Custom: what the rows paint from here on slides as one when a
-            // message arrives at the end; see `arrival_slide` below.
-            let newest_key =
-                widgets::appear_key(conversation.messages.last().map(|message| &message.id));
-            let moves = crate::motion::plays(ui.ctx());
-            let popped = if moves {
-                widgets::changed_ago(
-                    ui.ctx(),
-                    egui::Id::new(("message-pop", &chat.id)),
-                    newest_key,
-                )
-            } else {
-                f32::INFINITY
-            };
-            let rows_from = ui.ctx().graphics(|graphics| {
-                graphics
-                    .get(ui.layer_id())
-                    .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
-            });
             let measured = Frame::new()
                 .inner_margin(Margin::symmetric(side, 10))
                 .show(ui, |ui| {
@@ -3846,62 +3811,44 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                                 let band = selection.as_ref().map(|_| {
                                     (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
                                 });
-                                let is_newest = newest.is_some_and(|id| row_contains(id));
-                                let fading = arriving < 1.0 && is_newest;
+                                let fading =
+                                    arriving < 1.0 && newest.is_some_and(|id| row_contains(id));
                                 if fading {
                                     ui.set_opacity(entering * arriving);
                                 }
-                                // Custom: the message that just arrived grows
-                                // into place from its own corner, a little
-                                // past its size and back, as a bubble with
-                                // some spring in it.
-                                let pop = (is_newest && popped < POP_SECONDS).then(|| {
-                                    ui.ctx().request_repaint();
-                                    let scale = 1.0
-                                        - POP_SHRINK * (1.0 - widgets::spring(popped, 17.0, 0.6));
-                                    let corner = pos2(
-                                        if message.from_me {
-                                            ui.max_rect().right()
-                                        } else {
-                                            ui.max_rect().left()
-                                        },
-                                        ui.cursor().top() + height,
-                                    );
-                                    egui::emath::TSTransform::new(
-                                        corner.to_vec2() * (1.0 - scale),
-                                        scale,
-                                    )
-                                });
-                                let place = RunPlace {
-                                    show_sender,
-                                    show_avatar,
-                                    tailed,
-                                };
-                                let selecting = selection.is_some();
-                                let mut draw = |ui: &mut egui::Ui| {
-                                    if selecting {
-                                        ui.horizontal_top(|ui| {
-                                            ui.add_space(SELECT_GUTTER);
-                                            ui.vertical(|ui| {
-                                                bubble(
-                                                    ui,
-                                                    &view,
-                                                    message,
-                                                    album,
-                                                    place,
-                                                    &mut actions,
-                                                )
-                                            })
-                                            .inner
+                                let response = if selection.is_some() {
+                                    ui.horizontal_top(|ui| {
+                                        ui.add_space(SELECT_GUTTER);
+                                        ui.vertical(|ui| {
+                                            bubble(
+                                                ui,
+                                                &view,
+                                                message,
+                                                album,
+                                                RunPlace {
+                                                    show_sender,
+                                                    show_avatar,
+                                                    tailed,
+                                                },
+                                                &mut actions,
+                                            )
                                         })
                                         .inner
-                                    } else {
-                                        bubble(ui, &view, message, album, place, &mut actions)
-                                    }
-                                };
-                                let response = match pop {
-                                    Some(pop) => ui.with_visual_transform(pop, draw).inner,
-                                    None => draw(ui),
+                                    })
+                                    .inner
+                                } else {
+                                    bubble(
+                                        ui,
+                                        &view,
+                                        message,
+                                        album,
+                                        RunPlace {
+                                            show_sender,
+                                            show_avatar,
+                                            tailed,
+                                        },
+                                        &mut actions,
+                                    )
                                 };
                                 if fading {
                                     ui.set_opacity(entering);
@@ -4350,65 +4297,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                 .response
                 .rect
                 .height();
-            // Custom: a message arriving at the end of a view that follows
-            // the end would move every row up by its height at once. The
-            // rows start where they were instead and ride up on a spring,
-            // the new one rising from under the composer with them.
-            let slide_id = egui::Id::new(("message-slide", &chat.id));
-            let slide = ui
-                .ctx()
-                .data(|data| data.get_temp::<(u64, f64, f32)>(slide_id));
-            let slide = match slide {
-                Some(slide) if slide.0 == newest_key => slide,
-                seen => {
-                    let grew = measured - natural.unwrap_or(measured);
-                    let follows = app.at_bottom || scroll_to_bottom;
-                    let slide = if seen.is_some()
-                        && moves
-                        && follows
-                        && grew > 0.5
-                        && grew < viewport.height()
-                    {
-                        (newest_key, time, grew)
-                    } else {
-                        (newest_key, f64::NEG_INFINITY, 0.0)
-                    };
-                    ui.ctx().data_mut(|data| data.insert_temp(slide_id, slide));
-                    slide
-                }
-            };
-            let sliding = (time - slide.1) as f32;
-            // A chat just opened settles into place from a little lower as
-            // it fades in.
-            let opened = if moves {
-                widgets::appear(
-                    ui.ctx(),
-                    egui::Id::new("transcript-appear"),
-                    widgets::appear_key(&chat.id),
-                    0.18,
-                )
-            } else {
-                1.0
-            };
-            let settle = OPEN_SETTLE * (1.0 - opened);
-            if sliding < SLIDE_SECONDS || settle > 0.0 {
-                let ride = if sliding < SLIDE_SECONDS {
-                    slide.2 * (1.0 - widgets::spring(sliding, 18.0, 0.82))
-                } else {
-                    0.0
-                };
-                let offset = ride + settle;
-                ui.ctx().graphics_mut(|graphics| {
-                    let list = graphics.entry(ui.layer_id());
-                    let rows_to = list.next_idx();
-                    list.transform_range(
-                        rows_from,
-                        rows_to,
-                        egui::emath::TSTransform::from_translation(vec2(0.0, offset)),
-                    );
-                });
-                ui.ctx().request_repaint();
-            }
             if natural.is_none_or(|natural| (natural - measured).abs() > 0.5) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(natural_id, measured));
@@ -4646,72 +4534,41 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         // Scrolling up releases stick-to-bottom.
         app.scroll_to_bottom = false;
     }
-    // Show a return-to-bottom button while reading older messages. Custom:
-    // it swells into view and shrinks away rather than blinking in and out.
-    let shown = ui.ctx().animate_bool_with_time(
-        egui::Id::new(("newest-message-shown", &chat.id)),
-        !at_bottom,
-        0.16,
-    );
-    if shown > 0.0 {
+    // Show a return-to-bottom button while reading older messages.
+    if !at_bottom {
         let rect = output.inner_rect;
         let center = pos2(rect.right() - 34.0, rect.bottom() - below - 34.0);
-        let button = Rect::from_center_size(center, Vec2::splat(40.0 * (0.7 + 0.3 * shown)));
+        let button = Rect::from_center_size(center, Vec2::splat(40.0));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(button)
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
-        child.set_opacity(shown);
-        if at_bottom {
-            // On its way out it is only a picture of itself.
-            child.disable();
-        }
-        // From within a few screens the view glides to the end; from
-        // farther it jumps, as it always did.
-        let away = output.content_size.y - output.state.offset.y - rect.height();
-        let glide = away < rect.height() * 2.5 && crate::motion::plays(ui.ctx());
         let unread = app.chat(&chat.id).map_or(0, |chat| chat.unread);
-        // Custom: a bead of Liquid Glass over a vibrant conversation, lit
-        // under the pointer; the button draws only its arrow on it.
-        let (fill, fill_hover) = if palette.vibrant() {
-            let glow = ui.ctx().animate_bool(
-                egui::Id::new("newest-message-glow"),
-                ui.rect_contains_pointer(button),
-            );
-            widgets::glass(&child, &palette, button, button.height() / 2.0, glow);
-            (Color32::TRANSPARENT, Color32::TRANSPARENT)
-        } else {
-            // It floats over the messages: a soft shadow lifts it off them.
-            child.painter().add(
-                egui::epaint::Shadow {
-                    offset: [0, 3],
-                    blur: 10,
-                    spread: 0,
-                    color: palette.lift_shadow(),
-                }
-                .as_shape(button, CornerRadius::same(20)),
-            );
-            (palette.overlay, palette.surface_hover)
-        };
+        // It floats over the messages: a soft shadow lifts it off them.
+        child.painter().add(
+            egui::epaint::Shadow {
+                offset: [0, 3],
+                blur: 10,
+                spread: 0,
+                color: palette.lift_shadow(),
+            }
+            .as_shape(button, CornerRadius::same(20)),
+        );
         if theme::circle_button(
             &mut child,
             Icon::ArrowDown,
-            button.height(),
-            fill,
-            fill_hover,
+            40.0,
+            palette.overlay,
+            palette.surface_hover,
             palette.text,
             "Newest message",
         )
         .clicked()
         {
-            app.actions.push(if glide {
-                Action::ScrollPage(Scroll::Bottom)
-            } else {
-                Action::ScrollToBottom
-            });
+            app.actions.push(Action::ScrollToBottom);
         }
-        if unread > 0 && !at_bottom {
+        if unread > 0 {
             widgets::badge(
                 ui,
                 &palette,
@@ -4726,17 +4583,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
 /// The disc behind a message's react or reply button: opaque, so the chat's
 /// wallpaper does not show through, and lifted like a bubble.
 fn floating_circle(ui: &egui::Ui, palette: &Palette, rect: Rect, hovered: bool) {
-    // Custom: a bead of Liquid Glass over a vibrant conversation.
-    if palette.vibrant() {
-        widgets::glass(
-            ui,
-            palette,
-            rect,
-            rect.width() / 2.0,
-            if hovered { 1.0 } else { 0.0 },
-        );
-        return;
-    }
     let radius = CornerRadius::from(rect.width() / 2.0);
     ui.painter()
         .add(palette.bubble_shadow().as_shape(rect, radius));
