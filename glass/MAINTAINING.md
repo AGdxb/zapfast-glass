@@ -24,6 +24,8 @@ This build is ZapFast plus a set of changes of its own. In the code each of them
 
 If nothing is new, it stops after step 1, in under a minute.
 
+To see that the whole thing still works without publishing anything: Actions > Glass build > Run workflow, with **Rehearse** ticked. It builds and signs as it would for a release and leaves the result as an artifact of the run.
+
 GitHub switches scheduled workflows off in a repository that has seen no activity for 60 days, and sends an email when it does. Switch it back on in the Actions tab.
 
 ## Releasing a change of your own

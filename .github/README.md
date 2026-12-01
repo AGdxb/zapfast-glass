@@ -22,7 +22,7 @@ This is a personal, unofficial build of ZapFast by Carmine Paolino. Everything t
 
 For Macs with Apple silicon (M1 or newer).
 
-1. Download `ZapFast-v…-macos-arm64.zip` from the [latest release](https://github.com/OWNER/zapfast-glass/releases/latest) and unzip it.
+1. Download `ZapFast-v…-macos-arm64.zip` from the [latest release](https://github.com/AGdxb/zapfast-glass/releases/latest) and unzip it.
 2. Move **ZapFast** into your Applications folder.
 3. The app is not signed with a paid Apple developer account, so macOS will refuse to open a downloaded copy. Tell it this one is fine, once, in Terminal:
 
@@ -51,7 +51,7 @@ The details, and how to build it yourself, are in [glass/MAINTAINING.md](/glass/
 ## Good to know
 
 - ZapFast is not made by WhatsApp or Meta. Using an unofficial client may be against WhatsApp's terms of service and could get an account suspended.
-- Problems with the look, the glass, colours, swipe to reply or updates of this build belong [here](https://github.com/OWNER/zapfast-glass/issues). Everything else about ZapFast: see the [original project](https://github.com/crmne/zapfast), and check there that it happens in the original app too before reporting it.
+- Problems with the look, the glass, colours, swipe to reply or updates of this build belong [here](https://github.com/AGdxb/zapfast-glass/issues). Everything else about ZapFast: see the [original project](https://github.com/crmne/zapfast), and check there that it happens in the original app too before reporting it.
 - If you like the app, [support its author](https://github.com/sponsors/crmne).
 
 ## Licence
