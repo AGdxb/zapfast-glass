@@ -107,10 +107,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // fading out under it as they do under the header.
         let pane = ui.available_rect_before_wrap();
         let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("chat-composer"));
+        // Laid out from the bottom up: a layer's `Ui` takes the pointer over
+        // all it has covered, and one that grew from the top of the pane
+        // down to the composer covered the whole chat, so no bubble under it
+        // took a click. From the bottom it covers the composer alone.
         let mut floating = ui.new_child(
             egui::UiBuilder::new()
                 .layer_id(layer)
                 .max_rect(pane)
+                .layout(Layout::bottom_up(Align::Min))
                 .id_salt("chat-composer"),
         );
         let frost = floating.painter().add(egui::Shape::Noop);
@@ -397,6 +402,45 @@ fn header_veil(palette: &Palette, rect: Rect, ease: f32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
+/// Custom: how long a message you send takes to rise into place.
+const RISE_SECONDS: f32 = 0.2;
+
+/// Custom: what a chat's message list remembers from one pass to the next to
+/// let a message you send rise into place: where its newest row was last
+/// shown, and the rise under way, if one is.
+#[derive(Clone, Default)]
+struct Rise {
+    /// The newest message's id and where its row ended on screen.
+    newest: Option<(String, f32)>,
+    moving: Option<Rising>,
+    /// The pass this was last drawn in.
+    pass: u64,
+}
+
+/// How far below its place the open chat's newest rows were last shown
+/// while a sent message rises, or nothing when none does: for tests.
+#[cfg(test)]
+pub(crate) fn rising(ctx: &egui::Context, chat: &ChatId) -> Option<f32> {
+    ctx.data(|data| data.get_temp::<Rise>(egui::Id::new(("message-rise", chat))))?
+        .moving
+        .map(|moving| moving.lift)
+}
+
+/// A rise under way.
+#[derive(Clone)]
+struct Rising {
+    /// The message whose row the rise is measured by: the one that was
+    /// newest before yours.
+    row: String,
+    /// Where that row's end was last shown.
+    shown: f32,
+    started: f64,
+    /// How much of the way was left when it was last shown, 1 to 0.
+    left: f32,
+    /// How far below its place it was last shown.
+    lift: f32,
+}
+
 /// Custom: how far above the floating composer the frost and veil under it
 /// begin, easing in.
 const FOOTER_TAIL: f32 = 28.0;
@@ -446,6 +490,8 @@ const NAME_GLASS_SINGLE: f32 = 7.0;
 /// How tall the name and status stand together on glass: less than the
 /// avatar, so the two lines sit a little closer around its middle.
 const NAME_GLASS_LINES: f32 = 32.0;
+/// Custom: the room kept between the name's glass and the first button's.
+const NAME_GLASS_CLEAR: f32 = 6.0;
 /// How wide the round glass under each of a vibrant header's buttons is.
 const BUTTON_GLASS: f32 = 36.0;
 /// How wide `buttons` of the chat header are together.
@@ -478,12 +524,19 @@ const BUTTON_GAP: f32 = 10.0;
 const HEADER_MIN_CONTENT: f32 = 320.0;
 
 /// The round glass under one of a vibrant header's buttons.
-fn glass_button(palette: &Palette, button: Rect) -> egui::Shape {
-    glass(
-        palette,
-        Rect::from_center_size(button.center(), Vec2::splat(BUTTON_GLASS)),
-        BUTTON_GLASS / 2.0,
-    )
+fn glass_button(ui: &egui::Ui, palette: &Palette, button: Rect) -> egui::Shape {
+    let rect = Rect::from_center_size(button.center(), Vec2::splat(BUTTON_GLASS));
+    // Where the buttons' glass begins this pass, for layout tests.
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.ctx().data_mut(|data| {
+        let id = header_glass_id().with("buttons");
+        let left = match data.get_temp::<(u64, f32)>(id) {
+            Some((seen, left)) if seen == pass => left.min(rect.left()),
+            _ => rect.left(),
+        };
+        data.insert_temp(id, (pass, left));
+    });
+    glass(palette, rect, BUTTON_GLASS / 2.0)
 }
 
 /// Glass under a vibrant header's name or one of its buttons: the veil
@@ -569,6 +622,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     (buttons, call_buttons)
                 };
                 let right_controls = controls_width(buttons, palette.vibrant()) + extra;
+                // Custom: the name's glass reaches past its text by its
+                // padding. With a name or a list of members long enough to
+                // fill the room, that padding lay over the first button:
+                // the text ends short of it, with a button's gap between.
+                let name_room = if palette.vibrant() {
+                    NAME_GLASS_PADDING.x + NAME_GLASS_CLEAR
+                } else {
+                    0.0
+                };
                 // On a vibrant window the name and the buttons sit on glass
                 // pills, drawn beneath them once they are measured.
                 let name_pill = ui.painter().add(egui::Shape::Noop);
@@ -580,7 +642,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         // Fix the child height before centering its contents.
                         ui.allocate_ui_with_layout(
                             vec2(
-                                (ui.available_width() - right_controls).max(80.0),
+                                (ui.available_width() - right_controls - name_room).max(80.0),
                                 HEADER_ROW,
                             ),
                             Layout::left_to_right(Align::Center),
@@ -708,6 +770,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     );
                     ui.painter()
                         .set(name_pill, glass(&palette, glass_rect, NAME_GLASS_RADIUS));
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(header_glass_id(), glass_rect));
                 }
                 let block = ui
                     .interact(block.rect, ui.id().with("chat-header-info"), Sense::click())
@@ -742,7 +806,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     );
                     if palette.vibrant() {
                         ui.painter()
-                            .set(more_glass, glass_button(&palette, more.rect));
+                            .set(more_glass, glass_button(ui, &palette, more.rect));
                     }
                     let info_label = crate::i18n::gettext(app.locale, "Info");
                     let pin_label = if chat.pinned {
@@ -949,7 +1013,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         );
                         if palette.vibrant() {
                             ui.painter()
-                                .set(call_glass, glass_button(&palette, call_button.rect));
+                                .set(call_glass, glass_button(ui, &palette, call_button.rect));
                         }
                         if call_button.clicked() {
                             app.actions.push(call);
@@ -970,7 +1034,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             );
                             if palette.vibrant() {
                                 ui.painter()
-                                    .set(video_glass, glass_button(&palette, video.rect));
+                                    .set(video_glass, glass_button(ui, &palette, video.rect));
                             }
                             if video.clicked() {
                                 app.actions.push(Action::StartVideoCall(chat.id.clone()));
@@ -1003,7 +1067,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         .tab_stop(Stop::ChatSearch);
                         if palette.vibrant() {
                             ui.painter()
-                                .set(search_glass, glass_button(&palette, search.rect));
+                                .set(search_glass, glass_button(ui, &palette, search.rect));
                         }
                         if search.clicked() {
                             app.actions.push(if searching {
@@ -1038,7 +1102,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         .tab_stop(Stop::Back);
                         if palette.vibrant() {
                             ui.painter()
-                                .set(back_glass, glass_button(&palette, back.rect));
+                                .set(back_glass, glass_button(ui, &palette, back.rect));
                         }
                         ui.ctx()
                             .data_mut(|data| data.insert_temp(back_button_id(), back.rect));
@@ -1057,6 +1121,13 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     ui.ctx()
         .data_mut(|data| data.insert_temp(header_rect_id(), rect));
     rect
+}
+
+/// Where the glass under a vibrant header's name was drawn, and under
+/// `.with("buttons")` the pass and the left edge of its buttons' glass, for
+/// layout tests.
+pub(crate) fn header_glass_id() -> egui::Id {
+    egui::Id::new("conversation-header-glass")
 }
 
 /// Where the chat header was last laid out, for the panes beside it.
@@ -3511,12 +3582,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             );
             // Only a drag that has moved past a click, such as selecting
             // text, scrolls; a click near an edge does not.
+            // Custom: nor does a drag that began on the header or the
+            // composer, which float over the view's two ends: one on the
+            // header moves the window, and held there, at the view's top
+            // edge, it scrolled the chat.
+            let own = Rect::from_min_max(
+                pos2(viewport.left(), viewport.top() + under),
+                pos2(viewport.right() - 16.0, viewport.bottom() - below),
+            );
             let held_inside = ui.input(|input| {
                 input.pointer.primary_down()
                     && input.pointer.is_decidedly_dragging()
-                    && input.pointer.press_origin().is_some_and(|origin| {
-                        viewport.contains(origin) && origin.x < viewport.right() - 16.0
-                    })
+                    && input
+                        .pointer
+                        .press_origin()
+                        .is_some_and(|origin| own.contains(origin))
             });
             if view.reaction.is_none()
                 && held_inside
@@ -3562,11 +3642,59 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             } else {
                 WHATSAPP_SIDE_MARGIN
             };
+            // Custom: what the rows paint from here on rises as one when you
+            // send a message; see `Rise`, and below, where the rows' places
+            // in this pass are known.
+            let rise_id = egui::Id::new(("message-rise", &chat.id));
+            let newest_message = conversation.messages.last();
+            let mut rise = ui
+                .ctx()
+                .data(|data| data.get_temp::<Rise>(rise_id))
+                // A list not drawn in the last pass shows nothing to move from.
+                .filter(|rise| rise.pass + 1 >= pass)
+                .unwrap_or_default();
+            if let (Some(newest), Some((was_newest, stood))) = (newest_message, &rise.newest)
+                && newest.id != *was_newest
+            {
+                rise.moving = (newest.from_me
+                    && (app.at_bottom || scroll_to_bottom)
+                    && crate::motion::plays(ui.ctx()))
+                .then(|| Rising {
+                    row: was_newest.clone(),
+                    shown: *stood,
+                    started: time,
+                    left: 1.0,
+                    lift: 0.0,
+                });
+            }
+            // While they rise the rows are shown below where they are laid
+            // out, so rows laid out just past the view's edge show inside
+            // it: those paint as well, as far out as the rise last reached
+            // (or, as it starts, as far as any message may be tall).
+            let reach = rise.moving.as_ref().map(|moving| {
+                if moving.left >= 1.0 {
+                    viewport.height() * 0.5
+                } else {
+                    moving.lift.abs() + 8.0
+                }
+            });
+            // Where the row the rise is measured from, and the newest row,
+            // end in this pass.
+            let measured_from = std::cell::Cell::new(None::<f32>);
+            let newest_ends = std::cell::Cell::new(None::<f32>);
+            let rows_from = ui.ctx().graphics(|graphics| {
+                graphics
+                    .get(ui.layer_id())
+                    .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+            });
             let measured = Frame::new()
                 .inner_margin(Margin::symmetric(side, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 3.0;
+                    if let Some(reach) = reach {
+                        ui.set_clip_rect(viewport.expand2(vec2(0.0, reach)));
+                    }
                     // Custom: a chat's messages fade in when it opens, and so
                     // does a message that arrives at its end while it is open.
                     let entering = widgets::appear(
@@ -4085,6 +4213,17 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                                 ui.unique_id()
                             },
                         );
+                        // Custom: where the rows a rise goes by end.
+                        if rise
+                            .moving
+                            .as_ref()
+                            .is_some_and(|moving| row_contains(&moving.row))
+                        {
+                            measured_from.set(Some(row.response.rect.bottom()));
+                        }
+                        if newest_message.is_some_and(|newest| row_contains(&newest.id)) {
+                            newest_ends.set(Some(row.response.rect.bottom()));
+                        }
                         // Built only while a screen reader is attached; the
                         // probe returns None when AccessKit is off, so idle
                         // frames pay nothing for the label.
@@ -4297,6 +4436,68 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                 .response
                 .rect
                 .height();
+            // Custom: a message you send, in a view that follows the end,
+            // would move every row up by its height at once. The rows start
+            // where they stood instead and rise quickly into place, the new
+            // one coming up from under the composer with them. Only what is
+            // painted moves, and only for a moment.
+            let mut lifted = 0.0;
+            if let Some(moving) = &mut rise.moving {
+                let risen = (time - moving.started) as f32 / RISE_SECONDS;
+                // Fast at first, easing into place.
+                let left = (1.0 - risen.clamp(0.0, 1.0)).powi(3);
+                match measured_from.get() {
+                    Some(stands) if left > 0.001 => {
+                        // The share of the way left, of however far the row
+                        // now stands from where it was last shown: whatever
+                        // else moves the rows meanwhile (the reply strip
+                        // closing, a row measured anew) is taken in stride.
+                        lifted = (moving.shown - stands) * left / moving.left;
+                        moving.shown = stands + lifted;
+                        moving.left = left;
+                        moving.lift = lifted;
+                    }
+                    _ => rise.moving = None,
+                }
+                // Rows that went a long way are not a message rising: they
+                // are shown where they are.
+                if lifted.abs() >= viewport.height() {
+                    lifted = 0.0;
+                    rise.moving = None;
+                }
+            }
+            if rise.moving.is_some() {
+                ui.ctx().request_repaint();
+            }
+            // Carried to where they are shown, and kept to the view: also
+            // what was only painted past its edge and has not moved.
+            if reach.is_some() || lifted.abs() > 0.01 {
+                let carry = egui::emath::TSTransform::from_translation(vec2(0.0, lifted));
+                ui.ctx().graphics_mut(|graphics| {
+                    let list = graphics.entry(ui.layer_id());
+                    let rows_to = list.next_idx();
+                    for index in rows_from.0..rows_to.0 {
+                        list.mutate_shape(egui::layers::ShapeIdx(index), |row| {
+                            // The view stays where it is: a row carried in
+                            // past its top or bottom edge shows there.
+                            let mut clip = carry * row.clip_rect;
+                            if row.clip_rect.top() <= viewport.top() + 0.5 {
+                                clip.min.y = viewport.top();
+                            }
+                            if row.clip_rect.bottom() >= viewport.bottom() - 0.5 {
+                                clip.max.y = viewport.bottom();
+                            }
+                            row.clip_rect = clip.intersect(viewport);
+                            row.shape.transform(carry);
+                        });
+                    }
+                });
+            }
+            rise.newest = newest_message
+                .zip(newest_ends.get())
+                .map(|(newest, ends)| (newest.id.clone(), ends + lifted));
+            rise.pass = pass;
+            ui.ctx().data_mut(|data| data.insert_temp(rise_id, rise));
             if natural.is_none_or(|natural| (natural - measured).abs() > 0.5) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(natural_id, measured));

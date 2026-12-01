@@ -3241,6 +3241,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "bubble-pink" => app.settings.bubble_color = Some(crate::theme::BUBBLE_COLORS[4].1),
             "bubble-bright" => app.settings.bubble_color = Some([0x0a, 0x84, 0xff]),
             "no-doodles" => app.settings.show_wallpaper = false,
+            // Custom: a group's header with its members under the name and
+            // nobody typing, to see the name's pill beside the buttons.
+            "group-header" => {
+                let group = SAMPLES[1].id.to_owned();
+                app.typing.remove(&group);
+                // Enough members for their names to run out of room.
+                if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == group) {
+                    chat.participants.extend(
+                        (0..24).map(|member| format!("4917055501{member:02}@s.whatsapp.net")),
+                    );
+                }
+                app.open_chat = Some(group);
+            }
             "quote-jump" => {
                 // A clicked quote has scrolled back to the message it quotes,
                 // which flashes.
@@ -20295,7 +20308,18 @@ mod tests {
         id: &str,
         point: impl Fn(egui::Rect, Option<egui::Rect>) -> egui::Pos2,
     ) -> Option<String> {
+        reply_after_double_click_in(None, id, point)
+    }
+
+    /// The same in the demo `page`'s look: `messages` is the Messages style,
+    /// whose header and composer float on layers over the chat.
+    fn reply_after_double_click_in(
+        page: Option<&str>,
+        id: &str,
+        point: impl Fn(egui::Rect, Option<egui::Rect>) -> egui::Pos2,
+    ) -> Option<String> {
         let mut app = app();
+        apply_flags(&mut app, page);
         let chat = sample_ids()[0].to_owned();
         app.conversations.get_mut(&chat).unwrap().messages = vec![
             message(&chat, "text", false, 100, Content::text("Double-click me")),
@@ -20328,6 +20352,211 @@ mod tests {
             frame_with(&mut app, &ctx, events);
         }
         app.reply_to.map(|target| target.id)
+    }
+
+    /// Custom: in the Messages style the composer floats on a layer above
+    /// the messages. That layer must cover the composer alone: when it
+    /// covered the chat, no bubble and none of the buttons beside one took a
+    /// click.
+    #[test]
+    fn messages_take_clicks_under_the_floating_composers_layer() {
+        let reply = reply_after_double_click_in(Some("messages"), "text", |rect, _| {
+            rect.left_center() + egui::vec2(4.0, 0.0)
+        });
+        assert_eq!(reply.as_deref(), Some("text"));
+        let beside = reply_after_double_click_in(Some("messages"), "text", |rect, _| {
+            rect.right_center() + egui::vec2(120.0, 0.0)
+        });
+        assert_eq!(beside.as_deref(), Some("text"));
+    }
+
+    /// Custom: in the Messages style the messages scroll on under the chat's
+    /// header, so the header lies inside the list's view. A press that
+    /// begins on it moves the window; held there, at the view's top edge, it
+    /// must not scroll the chat as a text selection dragged to that edge
+    /// does.
+    #[test]
+    fn a_drag_that_begins_on_the_chat_header_does_not_scroll_the_messages() {
+        let mut app = app();
+        apply_flags(&mut app, Some("messages,glass"));
+        app.scroll_page = None;
+        app.scroll_to_bottom = true;
+        let chat = app.open_chat.clone().expect("a chat is open");
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..6 {
+            render(&mut app, &ctx);
+        }
+        let offset = |ctx: &egui::Context| {
+            ctx.data(|data| {
+                data.get_temp::<(f32, f32)>(crate::ui::conversation::scroll_metrics_id(&chat))
+            })
+            .expect("the list keeps its offset")
+            .0
+        };
+        let before = offset(&ctx);
+        assert!(
+            before > 100.0,
+            "the chat is long enough to scroll: {before}"
+        );
+        let header = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::header_rect_id()))
+            .expect("the header is drawn");
+        // Empty header, between the name and the buttons.
+        let pos = egui::pos2(header.center().x, header.top() + 12.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos), press(true)],
+        );
+        // Far enough to be a drag; the window, not the pointer in it, moves.
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos + egui::vec2(12.0, 0.0))],
+        );
+        for _ in 0..8 {
+            frame_with(&mut app, &ctx, Vec::new());
+        }
+        // The view may still settle a fraction of a point onto its end; it
+        // went up 64 points in these frames while the drag scrolled it.
+        let after = offset(&ctx);
+        assert!(
+            (after - before).abs() < 1.0,
+            "the chat stays where it was: {before} to {after}"
+        );
+        frame_with(&mut app, &ctx, vec![press(false)]);
+    }
+
+    /// Custom: a message you send rises into place: the rows ride up by its
+    /// height for a fifth of a second, then nothing moves or asks for frames.
+    /// A message from someone else, or any message while the system asks for
+    /// reduced motion, is drawn in place at once.
+    #[test]
+    fn a_sent_message_rises_briefly_and_a_received_one_does_not() {
+        let rise_of = |mine: bool, still: bool| {
+            let mut app = app();
+            let chat = sample_ids()[0].to_owned();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            crate::motion::set_still(&ctx, still);
+            let frame = |app: &mut App, time: f64| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1180.0, 780.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+                output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+            };
+            for step in 0..6 {
+                frame(&mut app, f64::from(step) * 0.5);
+            }
+            let last = app.conversations[&chat]
+                .messages
+                .last()
+                .map_or(0, |row| row.timestamp);
+            app.conversations
+                .get_mut(&chat)
+                .unwrap()
+                .messages
+                .push(message(
+                    &chat,
+                    "just-now",
+                    mine,
+                    last + 5,
+                    Content::text("On my way"),
+                ));
+            app.scroll_to_bottom = true;
+            // The view scrolls to the new message after the pass that first
+            // lays it out; the rows are then shown part of the way there.
+            frame(&mut app, 10.0);
+            let during = frame(&mut app, 10.05);
+            let rising = crate::ui::conversation::rising(&ctx, &chat);
+            // Long after: every animation has ended.
+            frame(&mut app, 12.0);
+            let after = frame(&mut app, 12.5);
+            (
+                rising,
+                crate::ui::conversation::rising(&ctx, &chat),
+                during,
+                after,
+            )
+        };
+        let (rising, rests, during, after) = rise_of(true, false);
+        let height = rising.expect("a sent message starts rising");
+        assert!(
+            height > 10.0,
+            "from a row's height below its place: {height}"
+        );
+        assert_eq!(during, std::time::Duration::ZERO, "and asks for frames");
+        assert_eq!(rests, None, "then it rests");
+        assert!(
+            after > std::time::Duration::from_millis(200),
+            "and asks for none: {after:?}"
+        );
+        let (rising, ..) = rise_of(false, false);
+        assert_eq!(rising, None, "a received message does not rise");
+        let (rising, ..) = rise_of(true, true);
+        assert_eq!(rising, None, "nor any, with motion reduced");
+    }
+
+    /// Custom: a group with many members lists them under its name, as far
+    /// as the header has room. The glass under the name ends clear of the
+    /// buttons' glass, at every width that shows both.
+    #[test]
+    fn a_long_member_list_ends_clear_of_the_header_buttons() {
+        for width in [760.0, 900.0, 1180.0, 1500.0] {
+            let mut app = app();
+            apply_flags(&mut app, Some("messages,group-header"));
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            for _ in 0..4 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 700.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        app.background_frame(&ctx);
+                        app.frame_ui(ui);
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let id = crate::ui::conversation::header_glass_id();
+            let name = ctx
+                .data(|data| data.get_temp::<egui::Rect>(id))
+                .expect("the name has its glass");
+            let (_, buttons) = ctx
+                .data(|data| data.get_temp::<(u64, f32)>(id.with("buttons")))
+                .expect("the buttons have theirs");
+            assert!(
+                name.right() + 4.0 <= buttons,
+                "at {width}: the name's glass ends at {} and the buttons' begins at {buttons}",
+                name.right()
+            );
+        }
     }
 
     #[test]
