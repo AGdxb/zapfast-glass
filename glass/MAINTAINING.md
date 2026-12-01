@@ -51,7 +51,7 @@ git pull
 glass/sync-upstream.sh --by-hand
 ```
 
-That writes the conflicts into those files. In each one keep ZapFast's change and re-apply this build's on top of it; the `Custom:` comments say what each change is for. Then:
+That writes the conflicts into those files. In each one keep ZapFast's change and re-apply this build's on top of it; the `Custom:` comments say what each change is for. Then run the two commands it printed, and push:
 
 ```sh
 cargo test --locked --features demo --lib

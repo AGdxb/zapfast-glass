@@ -80,13 +80,13 @@ if ! merged="$(git merge-tree --write-tree --name-only --merge-base="$from" HEAD
     fi
     git merge-recursive "$from" -- HEAD "$to" >/dev/null || true
     echo 1 > glass/REV
-    printf '%s\n' "$message" > "$scratch/message"
-    cp "$scratch/message" .git/GLASS_MERGE_MSG
+    note="$(git rev-parse --git-path GLASS_MERGE_MSG)"
+    printf '%s\n' "$message" > "$note"
     echo "The conflicts are marked in those files (<<<<<<< ======= >>>>>>>)."
     echo "Fix each one so that it keeps both ZapFast's change and this build's, then:"
     echo
     echo "  cargo test --locked --features demo --lib"
-    echo "  git add -A && git commit -F .git/GLASS_MERGE_MSG"
+    echo "  git add -A && git commit -F $note"
     exit 2
 fi
 tree="$(echo "$merged" | head -1)"
