@@ -34,6 +34,9 @@ pub struct Lens {
     pub bezel: f32,
     /// How bright the lit edge is, 0 to 1.
     pub rim: f32,
+    /// The colour of that edge's light: white, or the accent around a
+    /// field that has the keyboard.
+    pub edge: Color32,
     /// Light the pane gathers while it is hovered or pressed, 0 to 1.
     pub glow: f32,
     /// How much brightness beneath the pane is taken away, 0 to 1: a dark
@@ -66,6 +69,7 @@ impl Lens {
             bend: rim * 1.15,
             bezel: rim,
             rim: 1.0,
+            edge: Color32::WHITE,
             glow: 0.0,
             shade: if palette.dark { 0.5 } else { 0.0 },
             dark: palette.dark,
@@ -81,7 +85,20 @@ impl Lens {
 
     /// The same pane, faded.
     pub fn faded(self, opacity: f32) -> Self {
-        Self { opacity, ..self }
+        Self {
+            opacity: self.opacity * opacity,
+            ..self
+        }
+    }
+
+    /// The same pane, its edge lit in `color` by `amount`, 0 to 1, of the
+    /// way from white: a field that holds the keyboard.
+    pub fn lit(self, color: Color32, amount: f32) -> Self {
+        Self {
+            edge: Color32::WHITE.lerp_to_gamma(color, amount.clamp(0.0, 1.0)),
+            glow: self.glow + 0.25 * amount,
+            ..self
+        }
     }
 }
 
@@ -123,6 +140,148 @@ pub fn glass_with(palette: &crate::theme::Palette, lens: Lens) -> egui::Shape {
             .gamma_multiply(lens.opacity),
     };
     egui::Shape::Vec(vec![shadow.as_shape(lens.rect, radius).into(), shape(lens)])
+}
+
+/// Lays a pane of glass under every surface that floats over the window for
+/// a moment and is filled with the palette's [`floating_fill`]: menus,
+/// pop-ups, toasts, tooltips. Each is an egui frame painted by code that
+/// knows nothing of the lens, so this runs once at the end of the interface,
+/// finds those frames among what the layers above the window's own have
+/// painted, by their fill, and puts the lens beneath each: what the surface
+/// covers shows through it blurred and bent, under the frame's own film.
+///
+/// [`floating_fill`]: crate::theme::Palette::floating_fill
+pub fn under_surfaces(ctx: &egui::Context, palette: &crate::theme::Palette) {
+    if !palette.vibrant() || !available() {
+        return;
+    }
+    let film = palette.floating_fill();
+    let layers: Vec<egui::LayerId> = ctx.memory(|memory| {
+        memory
+            .layer_ids()
+            .filter(|layer| layer.order != egui::Order::Background)
+            .collect()
+    });
+    let (now, pointer) = ctx.input(|input| (input.time, input.pointer.latest_pos()));
+    let pass = ctx.cumulative_pass_nr();
+    let moves = crate::motion::plays(ctx);
+    let pops_id = egui::Id::new("liquid-surface-pops");
+    let mut pops = ctx
+        .data(|data| data.get_temp::<Pops>(pops_id))
+        .unwrap_or_default();
+    let mut popping = false;
+    ctx.graphics_mut(|graphics| {
+        for layer in layers {
+            let Some(list) = graphics.get_mut(layer) else {
+                continue;
+            };
+            let found: Vec<(usize, Rect, f32, f32)> = list
+                .all_entries()
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let (rect, radius, opacity) = filmed(&entry.shape, film)?;
+                    Some((index, rect, radius, opacity))
+                })
+                .collect();
+            let Some(&(_, first, ..)) = found.first() else {
+                continue;
+            };
+            // A surface that was not there in the last pass has just opened:
+            // it grows out of the point nearest the pointer, a little past
+            // its size and back.
+            let pop = pops
+                .0
+                .entry(layer)
+                .or_insert((f64::NEG_INFINITY, 0, first.center()));
+            if pop.1 + 1 < pass && moves {
+                *pop = (
+                    now,
+                    pass,
+                    pointer.map_or(first.center(), |at| first.clamp(at)),
+                );
+            }
+            pop.1 = pass;
+            let age = (now - pop.0) as f32;
+            let grown = if age < POP_SECONDS {
+                popping = true;
+                let scale = 1.0 - POP_SHRINK * (1.0 - spring(age));
+                let grown = egui::emath::TSTransform::new(pop.2.to_vec2() * (1.0 - scale), scale);
+                list.transform(grown);
+                grown
+            } else {
+                egui::emath::TSTransform::IDENTITY
+            };
+            for (index, rect, radius, opacity) in found {
+                let lens = surface(palette, grown * rect, radius * grown.scaling).faded(opacity);
+                list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
+                    let frame = std::mem::replace(&mut entry.shape, egui::Shape::Noop);
+                    entry.shape = egui::Shape::Vec(vec![shape(lens), frame]);
+                });
+            }
+        }
+    });
+    // Surfaces gone for a while are forgotten; one that returns opens anew.
+    pops.0.retain(|_, pop| pop.1 + 1 >= pass);
+    ctx.data_mut(|data| data.insert_temp(pops_id, pops));
+    if popping {
+        ctx.request_repaint();
+    }
+}
+
+/// When each floating surface's layer opened, the last pass it was seen in,
+/// and the point it grows from.
+#[derive(Clone, Default)]
+struct Pops(std::collections::HashMap<egui::LayerId, (f64, u64, egui::Pos2)>);
+
+/// How long a surface takes to open.
+const POP_SECONDS: f32 = 0.32;
+/// How much smaller than itself it starts.
+const POP_SHRINK: f32 = 0.08;
+
+/// How far a surface has opened after `seconds`: quickly, a little past its
+/// size, and back.
+fn spring(seconds: f32) -> f32 {
+    super::widgets::spring(seconds, 30.0, 0.62)
+}
+
+/// The pane under a surface that floats for a moment: it adds no film of
+/// its own, the surface's fill being that.
+fn surface(palette: &crate::theme::Palette, rect: Rect, radius: f32) -> Lens {
+    Lens {
+        tint: Color32::TRANSPARENT,
+        bend: 10.0,
+        bezel: 12.0,
+        rim: 0.9,
+        ..Lens::floating(palette, rect, radius)
+    }
+}
+
+/// Where `shape` paints a frame filled with `film`, how round it is, and how
+/// faded: a frame fading in or out paints the same colour, thinner.
+fn filmed(shape: &egui::Shape, film: Color32) -> Option<(Rect, f32, f32)> {
+    match shape {
+        egui::Shape::Rect(rect) => {
+            let opacity = faded_from(rect.fill, film)?;
+            Some((rect.rect, f32::from(rect.corner_radius.nw), opacity))
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| filmed(shape, film)),
+        _ => None,
+    }
+}
+
+/// How faded `color` is from `film`, if it is that colour at all: every
+/// channel the same share of it, within rounding.
+fn faded_from(color: Color32, film: Color32) -> Option<f32> {
+    if film.a() == 0 || color.a() < 8 {
+        return None;
+    }
+    let share = f32::from(color.a()) / f32::from(film.a());
+    if share > 1.02 {
+        return None;
+    }
+    let close = |faded: u8, full: u8| (f32::from(faded) - f32::from(full) * share).abs() <= 2.0;
+    (close(color.r(), film.r()) && close(color.g(), film.g()) && close(color.b(), film.b()))
+        .then_some(share.min(1.0))
 }
 
 /// Whether the lens can be drawn here, as far as is known: true until a
@@ -201,6 +360,7 @@ struct LensUniforms {
     frost: Option<glow::UniformLocation>,
     tint: Option<glow::UniformLocation>,
     rim: Option<glow::UniformLocation>,
+    edge: Option<glow::UniformLocation>,
     glow: Option<glow::UniformLocation>,
     shade: Option<glow::UniformLocation>,
     dark: Option<glow::UniformLocation>,
@@ -265,6 +425,7 @@ uniform float u_bend;
 uniform float u_frost;
 uniform vec4 u_tint;
 uniform float u_rim;
+uniform vec3 u_edge;
 uniform float u_glow;
 uniform float u_shade;
 uniform float u_dark;
@@ -337,7 +498,7 @@ void main() {
     // On a light pane a white edge alone would not show: a hairline of
     // shadow sits just inside it.
     float hairline = line * (1.0 - u_dark) * 0.1 * u_rim;
-    glass.rgb = glass.rgb * (1.0 - hairline) + vec3(shine);
+    glass.rgb = glass.rgb * (1.0 - hairline) + u_edge * shine;
     glass.a = clamp(glass.a + shine, 0.0, 1.0);
     glass.rgb = min(glass.rgb, vec3(glass.a));
     if (u_backdrop > 0.5) {
@@ -385,6 +546,7 @@ impl Liquid {
                     frost: at(lens, "u_frost"),
                     tint: at(lens, "u_tint"),
                     rim: at(lens, "u_rim"),
+                    edge: at(lens, "u_edge"),
                     glow: at(lens, "u_glow"),
                     shade: at(lens, "u_shade"),
                     dark: at(lens, "u_dark"),
@@ -548,6 +710,8 @@ impl Liquid {
             gl.uniform_1_f32(at.frost.as_ref(), lens.frost.clamp(0.0, 1.0));
             gl.uniform_4_f32(at.tint.as_ref(), r, g, b, a);
             gl.uniform_1_f32(at.rim.as_ref(), lens.rim);
+            let [edge_r, edge_g, edge_b, _] = lens.edge.to_normalized_gamma_f32();
+            gl.uniform_3_f32(at.edge.as_ref(), edge_r, edge_g, edge_b);
             gl.uniform_1_f32(at.glow.as_ref(), lens.glow);
             gl.uniform_1_f32(at.shade.as_ref(), lens.shade);
             gl.uniform_1_f32(at.dark.as_ref(), if lens.dark { 1.0 } else { 0.0 });
@@ -675,6 +839,7 @@ mod tests {
             bend: 10.0,
             bezel: 12.0,
             rim: 1.0,
+            edge: Color32::WHITE,
             glow: 0.0,
             shade: 0.4,
             dark: true,
@@ -699,5 +864,71 @@ mod tests {
         };
         assert!(matches!(shape(faded), egui::Shape::Noop));
         assert!(available());
+    }
+
+    /// A surface is found by its film, at any strength of a fade, and no
+    /// other colour is taken for it.
+    #[test]
+    fn a_floating_surface_is_known_by_its_film() {
+        let palette = crate::theme::Palette::messages();
+        let film = palette.floating_fill();
+        let rect = Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(200.0, 120.0));
+        let frame = |fill: Color32| {
+            egui::Shape::Vec(vec![
+                egui::Shape::Noop,
+                egui::Shape::rect_filled(rect, 12.0, fill),
+            ])
+        };
+        let (found, radius, opacity) = filmed(&frame(film), film).expect("the film");
+        assert_eq!((found, radius), (rect, 12.0));
+        assert!((opacity - 1.0).abs() < 0.01);
+        let (.., opacity) = filmed(&frame(film.gamma_multiply(0.5)), film).expect("fading");
+        assert!((opacity - 0.5).abs() < 0.03, "{opacity}");
+        for other in [
+            palette.overlay,
+            palette.panel,
+            palette.tint(0.1),
+            Color32::from_black_alpha(120),
+            Color32::TRANSPARENT,
+        ] {
+            assert!(filmed(&frame(other), film).is_none(), "{other:?}");
+        }
+    }
+
+    /// Menus and toasts get their pane at the end of the frame, beneath the
+    /// frame that knew nothing of it.
+    #[test]
+    fn a_menu_frame_gets_its_pane_beneath_it() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Palette::messages();
+        let draw = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::Area::new(egui::Id::new("menu"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(30.0, 30.0))
+                    .show(ui.ctx(), |ui| {
+                        crate::ui::widgets::menu_frame(&palette).show(ui, |ui| {
+                            ui.label("Reply");
+                        });
+                    });
+                under_surfaces(ui.ctx(), &palette);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        // egui lays a new area out unseen in its first pass.
+        let _ = draw();
+        let output = draw();
+        let callbacks = output
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::Vec(shapes) => {
+                    matches!(shapes.first(), Some(egui::Shape::Callback(_)))
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(callbacks, 1);
     }
 }

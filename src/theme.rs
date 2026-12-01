@@ -361,6 +361,34 @@ impl Palette {
         Stroke::new(1.0, self.text.gamma_multiply(0.08))
     }
 
+    /// Custom: the fill of a surface that floats over the window for a
+    /// moment (a menu, a pop-up, a toast). On a vibrant window it is a film
+    /// thin enough for the Liquid Glass that
+    /// [`crate::ui::liquid::under_surfaces`] lays beneath it, and that pass
+    /// knows such a surface by this very colour. Elsewhere, and where the
+    /// lens cannot be drawn, the opaque overlay colour it always was.
+    pub fn floating_fill(&self) -> Color32 {
+        if self.vibrant() && crate::ui::liquid::available() {
+            self.overlay.gamma_multiply(if self.dark {
+                FLOATING_FILM
+            } else {
+                LIGHT_FLOATING_FILM
+            })
+        } else {
+            self.overlay
+        }
+    }
+
+    /// Custom: the outline of such a surface: the glass has a lit edge of
+    /// its own, so only a hairline, and the usual outline elsewhere.
+    pub fn floating_edge(&self) -> Stroke {
+        if self.vibrant() && crate::ui::liquid::available() {
+            Stroke::new(1.0, self.text.gamma_multiply(0.06))
+        } else {
+            Stroke::new(1.0, self.outline)
+        }
+    }
+
     /// The palette for a message bubble's contents. Secondary and dim text,
     /// and the read ticks, move toward the text colour just far enough to
     /// stay readable on the bubble: a grey that reads on the panel can vanish
@@ -621,6 +649,11 @@ const DARK_SIDEBAR_TINT: f32 = 0.7;
 /// own glass (Liquid Glass, tinted in `macos::slab_glass`) where the window
 /// has it behind the sidebar's slab.
 const DARK_GLASS_FILM: f32 = 0.25;
+/// Custom: how much of the overlay colour a menu or toast lays over the
+/// glass beneath it: enough to read on over any picture.
+const FLOATING_FILM: f32 = 0.66;
+/// The same in the light palette, where white glass turns opaque sooner.
+const LIGHT_FLOATING_FILM: f32 = 0.6;
 /// Custom: the same film while the window is not in front, measured to give
 /// the colour it has in front.
 const DARK_GLASS_FILM_BEHIND: f32 = 0.84;

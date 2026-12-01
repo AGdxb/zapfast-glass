@@ -397,8 +397,19 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        // Custom: the plate eases in and out.
-        widgets::eased_highlight_card(ui, palette, response.id, plate, lit, hovered);
+        // Custom: the lit plate is one chip of glass that glides from the
+        // destination it was on.
+        widgets::gliding_highlight(
+            ui,
+            palette,
+            response.id,
+            plate,
+            lit,
+            hovered,
+            egui::Id::new("rail-selection"),
+            plate.top(),
+            destination as u64,
+        );
         let tint = if lit || hovered {
             palette.text
         } else {

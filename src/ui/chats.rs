@@ -51,6 +51,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Custom: the group the chat list's gliding selection highlight belongs to.
+fn selection_glide_id() -> egui::Id {
+    egui::Id::new("chat-selection")
+}
+
 /// Where the list's panel was laid out in the last frame.
 pub(crate) fn panel_rect_id() -> egui::Id {
     egui::Id::new("chats-panel-rect")
@@ -939,9 +944,30 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
     let entering = widgets::appear(ui.ctx(), egui::Id::new("chat-list-appear"), shown, 0.2);
     let opacity = ui.opacity();
     ui.set_opacity(opacity * entering);
+    let from = ui.ctx().graphics(|graphics| {
+        graphics
+            .get(ui.layer_id())
+            .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
+    });
     list_rows(app, ui);
     ui.set_opacity(opacity);
+    // It settles into place from a little lower as it fades in.
+    if entering < 1.0 && crate::motion::plays(ui.ctx()) {
+        let settle = LIST_SETTLE * (1.0 - entering);
+        ui.ctx().graphics_mut(|graphics| {
+            let list = graphics.entry(ui.layer_id());
+            let to = list.next_idx();
+            list.transform_range(
+                from,
+                to,
+                egui::emath::TSTransform::from_translation(vec2(0.0, settle)),
+            );
+        });
+    }
 }
+
+/// Custom: how far below its place a list starts when it replaces another.
+const LIST_SETTLE: f32 = 14.0;
 
 fn list_rows(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -1053,6 +1079,8 @@ fn list_rows(app: &mut App, ui: &mut egui::Ui) {
                 egui::style::ScrollAnimation::none(),
             );
         }
+        // The selected chat's highlight lies under every row.
+        widgets::reserve_glide(ui, selection_glide_id());
         for index in range {
             let chat = &chats[index];
             // Key by chat so an open menu survives list reordering.
@@ -1591,13 +1619,22 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         )
     });
     if ui.is_rect_visible(rect) {
-        widgets::eased_row_highlight(
+        // Custom: one chip of glass for the selected chat, gliding from
+        // the chat it was on.
+        let scrolled = ui
+            .ctx()
+            .data(|data| data.get_temp::<f32>(shared_offset_id()))
+            .unwrap_or(0.0);
+        widgets::gliding_highlight(
             ui,
             &palette,
             response.id,
-            rect,
+            rect.shrink2(vec2(8.0, 2.0)),
             selected,
             response.hovered(),
+            selection_glide_id(),
+            rect.top() + scrolled,
+            widgets::appear_key(&chat.id),
         );
         let avatar_rect =
             Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));

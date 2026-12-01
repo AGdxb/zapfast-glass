@@ -55,6 +55,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         lock::show(app, ui);
         focus_ring(app, ctx);
         announce(app, ctx);
+        liquid::under_surfaces(ctx, &app.palette);
         window_chrome(app, ui);
         return;
     }
@@ -97,6 +98,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         toasts(app, ctx);
         focus_ring(app, ctx);
         announce(app, ctx);
+        liquid::under_surfaces(ctx, &app.palette);
         window_chrome(app, ui);
         return;
     }
@@ -128,6 +130,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     toasts(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
+    liquid::under_surfaces(ctx, &app.palette);
     window_chrome(app, ui);
 }
 
@@ -658,9 +661,14 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
     } else {
         app.palette.accent
     };
+    // Custom: the composer's glass field takes the accent's light along
+    // its own edge while it holds the keyboard; a ring around it would only
+    // hide that.
+    let glass_field =
+        app.palette.vibrant() && liquid::available() && response.id == conversation::composer_id();
     // Standard egui editors already paint the theme's one-point focus stroke.
     // Frameless editors register their enclosing field above. Never double up.
-    if custom.is_some() || !ctx.text_edit_focused() {
+    if (custom.is_some() || !ctx.text_edit_focused()) && !glass_field {
         // Paint in the control's own layer. A global Tooltip layer would put
         // focus above dialogs, menus, and even toast notifications.
         ctx.layer_painter(response.layer_id)
@@ -876,9 +884,14 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                 };
                 ui.set_opacity(alpha);
                 Frame::new()
-                    .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
+                    // Custom: a film over Liquid Glass on a vibrant window.
+                    .fill(palette.floating_fill())
+                    .stroke(palette.floating_edge())
+                    .corner_radius(CornerRadius::same(if palette.vibrant() {
+                        18
+                    } else {
+                        theme::RADIUS
+                    }))
                     .inner_margin(Margin::symmetric(14, 10))
                     .shadow(palette.float_shadow())
                     .show(ui, |ui| {

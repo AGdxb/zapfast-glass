@@ -113,6 +113,8 @@ pub fn attach(ctx: &egui::Context) {
     if objc2::MainThreadMarker::new().is_none() {
         return;
     }
+    // Custom: no decorative motion where the system asks for less of it.
+    crate::motion::set_still(ctx, reduces_motion());
     *REPAINT.lock().unwrap_or_else(|p| p.into_inner()) = Some(ctx.clone());
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         // The tray's menu shares muda's one handler; its ids are its own.
@@ -151,6 +153,20 @@ pub fn attach(ctx: &egui::Context) {
     // Demo windows have no tray to activate the app. This also brings a newly
     // recreated window forward after a menu command while running headless.
     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
+/// Custom: whether System Settings > Accessibility > Display > Reduce motion
+/// is on, read on the main thread as each window is made.
+fn reduces_motion() -> bool {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObject;
+    // SAFETY: `NSWorkspace.shared` and its boolean accessibility property,
+    // read on the main thread.
+    unsafe {
+        let workspace: Retained<NSObject> = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
+    }
 }
 
 /// A native file dialog runs a modal loop, so its text fields must receive
