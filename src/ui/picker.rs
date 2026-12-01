@@ -94,9 +94,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(palette.overlay)
-                .stroke(Stroke::new(1.0, palette.outline))
-                .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                // Custom: a film over Liquid Glass on a vibrant window.
+                .fill(palette.floating_fill())
+                .stroke(palette.floating_edge())
+                .corner_radius(widgets::floating_radius(&palette, theme::RADIUS + 4))
                 .inner_margin(Margin::same(10))
                 .shadow(palette.float_shadow())
                 .show(ui, |ui| {
@@ -467,9 +468,10 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                 Layout::top_down(Align::Min),
                 |ui| {
                     Frame::new()
-                        .fill(palette.overlay)
-                        .stroke(Stroke::new(1.0, palette.outline))
-                        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                        // Custom: a film over Liquid Glass on a vibrant window.
+                        .fill(palette.floating_fill())
+                        .stroke(palette.floating_edge())
+                        .corner_radius(widgets::floating_radius(&palette, theme::RADIUS + 4))
                         .inner_margin(Margin::same(FRAME_MARGIN))
                         .shadow(palette.float_shadow())
                         .show(ui, |ui| {

@@ -974,6 +974,12 @@ pub fn glass(ui: &Ui, palette: &Palette, rect: Rect, radius: f32, glow: f32) {
     ));
 }
 
+/// Custom: how round a panel or dialog that floats over the window is: on
+/// glass, rounder than the flat themes' `flat`.
+pub fn floating_radius(palette: &Palette, flat: u8) -> CornerRadius {
+    CornerRadius::same(if palette.vibrant() { 20 } else { flat })
+}
+
 /// Shared popup-menu frame.
 pub fn menu_frame(palette: &Palette) -> egui::Frame {
     egui::Frame::new()

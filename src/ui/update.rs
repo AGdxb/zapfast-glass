@@ -1,4 +1,4 @@
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke};
+use egui::{Align, Frame, Layout, Margin, RichText};
 
 use crate::app::App;
 use crate::model::Action;
@@ -17,9 +17,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let locale = app.locale;
     let mut close = false;
     let frame = Frame::new()
-        .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+        // Custom: a film over Liquid Glass on a vibrant window.
+        .fill(palette.floating_fill())
+        .stroke(palette.floating_edge())
+        .corner_radius(super::widgets::floating_radius(&palette, theme::RADIUS + 4))
         .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
     egui::Window::new(crate::i18n::gettext(locale, "Update ZapFast"))

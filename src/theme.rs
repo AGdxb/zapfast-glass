@@ -766,7 +766,9 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     // cairo draw it; egui's dark curve (2c - c²) made text heavier than GTK's.
     text_rendering().apply_to_visuals(visuals);
     visuals.panel_fill = palette.panel;
-    visuals.window_fill = palette.overlay;
+    // Custom: egui's own pop-ups (tooltips, drop-downs) are films over
+    // Liquid Glass on a vibrant window, as the menus are.
+    visuals.window_fill = palette.floating_fill();
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
     visuals.code_bg_color = palette.surface;
@@ -775,9 +777,13 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.hyperlink_color = palette.link;
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
     visuals.selection.stroke = Stroke::new(FOCUS_STROKE_WIDTH, palette.accent);
-    visuals.window_stroke = Stroke::new(1.0, palette.outline);
+    visuals.window_stroke = palette.floating_edge();
     visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS);
+    visuals.menu_corner_radius = CornerRadius::same(if palette.vibrant() {
+        RADIUS + 4
+    } else {
+        RADIUS
+    });
     visuals.window_shadow = palette.modal_shadow();
     visuals.popup_shadow = palette.float_shadow();
     let corner = CornerRadius::same(RADIUS_SMALL + 2);

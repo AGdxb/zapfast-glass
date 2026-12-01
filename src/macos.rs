@@ -426,12 +426,17 @@ pub fn vibrancy(frame: &eframe::Frame, palette: &crate::theme::Palette, on: bool
     });
 }
 
+/// Custom: Apple's own glass behind the sidebar's slab: the view, where it
+/// was last put (x, y, width, height and corner radius, in AppKit's
+/// points), and whether it is drawn dark.
+struct SlabGlass {
+    view: objc2::rc::Retained<objc2_app_kit::NSView>,
+    placed: [f64; 5],
+    dark: bool,
+}
+
 thread_local! {
-    /// Custom: Apple's own glass behind the sidebar's slab, where it was last
-    /// put (x, y, width, height and corner radius, in AppKit's points), and
-    /// whether it is drawn dark.
-    static SLAB_GLASS: RefCell<Option<(objc2::rc::Retained<objc2_app_kit::NSView>, [f64; 5], bool)>> =
-        const { RefCell::new(None) };
+    static SLAB_GLASS: RefCell<Option<SlabGlass>> = const { RefCell::new(None) };
 }
 
 /// Custom: puts an `NSGlassEffectView`, the Liquid Glass of macOS 26 and
@@ -476,16 +481,16 @@ pub fn slab_glass(
     };
     SLAB_GLASS.with_borrow_mut(|slot| {
         // A closed window took its view with it.
-        let current = slot.as_ref().is_some_and(|(view, ..)| {
+        let current = slot.as_ref().is_some_and(|glass| {
             // SAFETY: the view is ours and alive; read on the main thread.
-            unsafe { view.superview() }.is_some_and(|parent| parent == frame_view)
+            unsafe { glass.view.superview() }.is_some_and(|parent| parent == frame_view)
         });
         if !current {
             *slot = None;
         }
         let Some(slab) = slab else {
-            if let Some((view, ..)) = slot.take() {
-                view.removeFromSuperview();
+            if let Some(glass) = slot.take() {
+                glass.view.removeFromSuperview();
             }
             return false;
         };
@@ -517,9 +522,13 @@ pub fn slab_glass(
                 Some(content),
             );
             // Placed and flipped to the palette's appearance below.
-            *slot = Some((view, [f64::NAN; 5], !palette.dark));
+            *slot = Some(SlabGlass {
+                view,
+                placed: [f64::NAN; 5],
+                dark: !palette.dark,
+            });
         }
-        if let Some((view, placed, dark)) = slot.as_mut() {
+        if let Some(SlabGlass { view, placed, dark }) = slot.as_mut() {
             if *placed != place {
                 view.setFrame(rect);
                 // SAFETY: `cornerRadius` is a CGFloat property of the class.
