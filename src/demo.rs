@@ -20368,6 +20368,57 @@ mod tests {
             rect.right_center() + egui::vec2(120.0, 0.0)
         });
         assert_eq!(beside.as_deref(), Some("text"));
+
+        // And the buttons beside a message: one click on Reply, the second
+        // of them, replies.
+        let mut app = app();
+        apply_flags(&mut app, Some("messages"));
+        let chat = sample_ids()[0].to_owned();
+        app.conversations.get_mut(&chat).unwrap().messages = vec![message(
+            &chat,
+            "text",
+            false,
+            100,
+            Content::text("Reply to me"),
+        )];
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for _ in 0..3 {
+            render(&mut app, &ctx);
+        }
+        let id = crate::ui::conversation::bubble_id(&chat, "text");
+        let rect = |key: &str| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(id.with(key)))
+                .unwrap_or_else(|| panic!("the message publishes its {key}"))
+        };
+        let (react, bubble) = (rect("react-rect"), rect("rect"));
+        // Reply stands one step further out than React.
+        let step = if react.center().x < bubble.center().x {
+            -30.0
+        } else {
+            30.0
+        };
+        let pos = react.center() + egui::vec2(step, 0.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![],
+            vec![press(true)],
+            vec![press(false)],
+            vec![],
+        ] {
+            frame_with(&mut app, &ctx, events);
+        }
+        assert_eq!(
+            app.reply_to.map(|target| target.id).as_deref(),
+            Some("text"),
+            "the Reply button beside a message replies"
+        );
     }
 
     /// Custom: in the Messages style the messages scroll on under the chat's
