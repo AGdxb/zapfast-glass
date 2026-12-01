@@ -268,11 +268,20 @@ impl Palette {
         if self.vibrant() && crate::backdrop::active() {
             // Custom: a dark sidebar covers more of the window's grey
             // material, so it stays glass but reads as black-grey.
-            self.panel.gamma_multiply(if self.dark {
-                DARK_SIDEBAR_TINT
-            } else {
-                SIDEBAR_TINT
-            })
+            // Over the platform's own glass, itself tinted black-grey, only
+            // a thin film of it.
+            self.panel
+                .gamma_multiply(match (self.dark, crate::backdrop::native_glass()) {
+                    // That glass goes flat and pale in a window that is not in
+                    // front, whatever its tint: more of the film keeps the
+                    // sidebar the same black-grey there.
+                    (true, true) => egui::lerp(
+                        DARK_GLASS_FILM_BEHIND..=DARK_GLASS_FILM,
+                        crate::backdrop::window_in_front(),
+                    ),
+                    (true, false) => DARK_SIDEBAR_TINT,
+                    (false, _) => SIDEBAR_TINT,
+                })
         } else {
             self.panel
         }
@@ -608,6 +617,13 @@ const SIDEBAR_TINT: f32 = 0.35;
 /// Custom: the same in a dark vibrant palette: more of the panel's near
 /// black, less of the material's grey.
 const DARK_SIDEBAR_TINT: f32 = 0.7;
+/// Custom: how much of the dark sidebar's colour lies over the platform's
+/// own glass (Liquid Glass, tinted in `macos::slab_glass`) where the window
+/// has it behind the sidebar's slab.
+const DARK_GLASS_FILM: f32 = 0.25;
+/// Custom: the same film while the window is not in front, measured to give
+/// the colour it has in front.
+const DARK_GLASS_FILM_BEHIND: f32 = 0.84;
 /// How much black the rail lays over the chat list's colour in a light
 /// palette.
 const RAIL_SHADE: f32 = 0.05;

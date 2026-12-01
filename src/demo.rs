@@ -1147,6 +1147,50 @@ fn quote_sample(app: &mut App) {
     }
 }
 
+/// Custom: a direct chat with enough short messages after its own to scroll
+/// under the header and the composer at once, opened in the middle of them,
+/// so screenshots show what the floating glass does to what lies beneath it.
+fn glass_sample(app: &mut App) {
+    let chat = SAMPLES[0].id;
+    app.open_chat = Some(chat.to_owned());
+    let Some(conversation) = app.conversations.get_mut(chat) else {
+        return;
+    };
+    let last = conversation
+        .messages
+        .last()
+        .map_or(0, |message| message.timestamp);
+    let lines = [
+        (false, "Did the punch cards arrive?"),
+        (true, "All four crates. Customs opened one and gave up."),
+        (false, "Ha. They always do."),
+        (true, "I am laying them out on the long table now"),
+        (false, "Send a picture when the first deck is in order"),
+        (true, "Give me an hour"),
+        (false, "No hurry. The mill is not going anywhere."),
+        (true, "It weighs four tonnes, so no"),
+        (false, "😂"),
+        (true, "Deck one reads clean. Starting the second."),
+        (false, "Wonderful. I will bring tea."),
+        (true, "Bring the good biscuits too"),
+        (false, "Obviously"),
+        (true, "See you at four then"),
+    ];
+    for (index, (mine, text)) in lines.into_iter().enumerate() {
+        conversation.messages.push(message(
+            chat,
+            &format!("glass-{index}"),
+            mine,
+            last + 60 * (index as i64 + 1),
+            Content::text(text),
+        ));
+    }
+    // From the end, a page back up: bubbles lie under both.
+    app.scroll_to_bottom = false;
+    app.at_bottom = false;
+    app.scroll_page = Some(crate::model::Scroll::PageUp);
+}
+
 /// A chat with Meta AI: a question and a rich reply, drawn as the text the
 /// worker makes of it (#253).
 fn meta_ai_sample(app: &mut App) {
@@ -3190,6 +3234,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.at_bottom = false;
                 app.scroll_anchor = Some("quote-own".into());
             }
+            // Custom: a chat long enough to scroll under the floating glass.
+            "glass" => glass_sample(app),
             "quote-jump" => {
                 // A clicked quote has scrolled back to the message it quotes,
                 // which flashes.

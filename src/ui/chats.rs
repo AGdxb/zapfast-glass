@@ -14,16 +14,25 @@ use super::widgets;
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
+    // Custom: on the sidebar's slab of glass the list paints nothing of its
+    // own and keeps the slab's gap from the conversation and its foot.
+    let floats = super::sidebar_floats(ui.ctx());
     let panel = egui::Panel::left("chats")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
         .size_range(260.0..=520.0)
         .show_separator_line(false)
-        .frame(
+        .frame(if floats {
+            Frame::new().inner_margin(Margin {
+                right: super::SLAB_GAP as i8,
+                bottom: super::SLAB_GAP as i8,
+                ..Margin::ZERO
+            })
+        } else {
             Frame::new()
                 .fill(palette.sidebar())
-                .inner_margin(Margin::ZERO),
-        );
+                .inner_margin(Margin::ZERO)
+        });
     let response = panel.show(ui, |ui| {
         header(app, ui);
         body(app, ui);
@@ -33,8 +42,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(panel_rect_id(), response.response.rect));
     // Separate the panel from the conversation, as the header's line does.
-    widgets::paint_edge_beside(ui, &palette, response.response.rect);
+    // The slab has an edge of its own.
+    if !floats {
+        widgets::paint_edge_beside(ui, &palette, response.response.rect);
+    }
+}
+
+/// Where the list's panel was laid out in the last frame.
+pub(crate) fn panel_rect_id() -> egui::Id {
+    egui::Id::new("chats-panel-rect")
 }
 
 /// The chat list across the whole window, when the window is too narrow to

@@ -97,14 +97,40 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             })
             .inner;
         let review = attachment_review(app, ui, &chat);
-        composer(app, ui, &chat, review);
         if review.is_some() {
+            composer(app, ui, &chat, review);
             super::attachment_preview::show(app, ui);
             return;
         }
-        let list = ui.available_rect_before_wrap().with_min_y(bar.top());
+        // Custom: the composer floats too, on a layer of its own: the
+        // messages scroll on beneath its glass to the bottom of the pane,
+        // fading out under it as they do under the header.
+        let pane = ui.available_rect_before_wrap();
+        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("chat-composer"));
+        let mut floating = ui.new_child(
+            egui::UiBuilder::new()
+                .layer_id(layer)
+                .max_rect(pane)
+                .id_salt("chat-composer"),
+        );
+        let frost = floating.painter().add(egui::Shape::Noop);
+        let veil = floating.painter().add(egui::Shape::Noop);
+        composer(app, &mut floating, &chat, None);
+        let field_top = floating.available_rect_before_wrap().bottom();
+        let below = (pane.bottom() - field_top).max(0.0);
+        if below > 0.0 {
+            let foot = pane.with_min_y(field_top - FOOTER_TAIL);
+            let ease = FOOTER_TAIL + below * FOOTER_EASE;
+            floating
+                .painter()
+                .set(frost, super::glass::shape_under(foot, ease));
+            floating
+                .painter()
+                .set(veil, footer_veil(&app.palette, foot, ease));
+        }
+        let list = pane.with_min_y(bar.top());
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-            messages(app, ui, &chat, bar.height());
+            messages(app, ui, &chat, bar.height(), below);
         });
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         return;
@@ -118,7 +144,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if review.is_some() {
         super::attachment_preview::show(app, ui);
     } else {
-        messages(app, ui, &chat, 0.0);
+        messages(app, ui, &chat, 0.0, 0.0);
     }
     // Over the messages, which scroll under the header.
     widgets::paint_shadow_below(
@@ -361,6 +387,44 @@ fn header_veil(palette: &Palette, rect: Rect, ease: f32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
+/// Custom: how far above the floating composer the frost and veil under it
+/// begin, easing in.
+const FOOTER_TAIL: f32 = 28.0;
+/// Custom: the share of the composer's height, from its top, over which its
+/// frost and veil ease in.
+const FOOTER_EASE: f32 = 0.5;
+/// Custom: how much of the chat's colour the veil under the composer reaches
+/// where it has eased in, and at the bottom of the pane, where the shortcut
+/// hints are read.
+const FOOTER_VEIL: (f32, f32) = (0.38, 0.86);
+
+/// Custom: the veil under the floating composer: nothing at the top of
+/// `rect`, easing in over `ease` points along the frost's curve, then on to
+/// nearly the chat's own colour at the bottom, so the messages never stop
+/// at a line and never show through what is written under the field.
+fn footer_veil(palette: &Palette, rect: Rect, ease: f32) -> egui::Shape {
+    let (eased, end) = FOOTER_VEIL;
+    let ease = ease.min(rect.height());
+    let mut mesh = egui::Mesh::default();
+    let mut row = |y: f32, strength: f32| {
+        let color = palette.chat.gamma_multiply(strength);
+        mesh.colored_vertex(pos2(rect.left(), y), color);
+        mesh.colored_vertex(pos2(rect.right(), y), color);
+    };
+    for step in 0..=VEIL_STEPS {
+        let t = step as f32 / VEIL_STEPS as f32;
+        row(rect.top() + ease * t, eased * t * t * (3.0 - 2.0 * t));
+    }
+    row(rect.bottom(), end);
+    let rows = mesh.vertices.len() as u32 / 2;
+    for row in 0..rows - 1 {
+        let at = row * 2;
+        mesh.add_triangle(at, at + 1, at + 3);
+        mesh.add_triangle(at, at + 3, at + 2);
+    }
+    egui::Shape::mesh(mesh)
+}
+
 /// How round the glass under a vibrant header's name is: straight-sided,
 /// leaving room around the text, rather than a capsule.
 const NAME_GLASS_RADIUS: f32 = 12.0;
@@ -415,16 +479,8 @@ fn glass_button(palette: &Palette, button: Rect) -> egui::Shape {
 /// Glass under a vibrant header's name or one of its buttons: the veil
 /// thickened where they sit, with a faint edge, as Messages floats them.
 fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
-    let radius = CornerRadius::from(radius);
-    egui::Shape::Vec(vec![
-        egui::Shape::rect_filled(rect, radius, palette.vibrant_pill(palette.chat)),
-        egui::Shape::rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, palette.text.gamma_multiply(0.08)),
-            egui::StrokeKind::Inside,
-        ),
-    ])
+    // Custom: Liquid Glass, a lens over the messages scrolling beneath it.
+    super::liquid::glass(palette, rect, radius)
 }
 
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
@@ -1519,7 +1575,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             }
             if app.blocklist.contains(&chat.id) {
                 if app.recording.is_some() {
-                    widgets::raised(ui, &palette, composer_pill(&palette), |ui| recording_strip(app, ui));
+                    composer_field(ui, &palette, |ui| recording_strip(app, ui));
                 }
                 ui.vertical_centered(|ui| {
                     theme::text(ui, crate::i18n::gettext(app.locale, "You blocked this contact"), theme::regular(13.5), palette.secondary);
@@ -1651,7 +1707,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 (has_focus && typed(":"), has_focus && typed("@"))
             });
             if app.recording.is_some() {
-                widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+                composer_field(ui, &palette, |ui| {
                     recording_strip(app, ui)
                 });
                 return;
@@ -1721,7 +1777,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .unwrap_or(line_height)
                 .clamp(line_height, line_height * 6.0);
             let row_height = (text_height + 2.0 * field_margin).max(line);
-            let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+            let pill = composer_field(ui, &palette, |ui| {
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
                 Layout::left_to_right(Align::Max),
@@ -2248,9 +2304,10 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
 
 /// The rounded field that holds the composer's controls, or the recorder.
 fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, as the header's.
+    // Glass over a vibrant conversation, as the header's: Liquid Glass,
+    // which `composer_field` lays under this frame.
     let (fill, edge) = if palette.vibrant() {
-        (palette.glass(), palette.glass_edge())
+        (Color32::TRANSPARENT, Stroke::NONE)
     } else {
         (palette.bubble_in, Stroke::NONE)
     };
@@ -2266,6 +2323,26 @@ fn composer_pill(palette: &Palette) -> Frame {
             top: COMPOSER_INSET,
             bottom: COMPOSER_INSET,
         })
+}
+
+/// Custom: shows the composer's rounded field: raised like a bubble in the
+/// other themes, and on a vibrant conversation a pane of Liquid Glass over
+/// the messages that scroll beneath it.
+fn composer_field<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    if !palette.vibrant() {
+        return widgets::raised(ui, palette, composer_pill(palette), add);
+    }
+    let pane = ui.painter().add(egui::Shape::Noop);
+    let shown = composer_pill(palette).show(ui, add);
+    ui.painter().set(
+        pane,
+        super::liquid::glass(palette, shown.response.rect, f32::from(COMPOSER_RADIUS)),
+    );
+    shown
 }
 
 /// The plus menu beside the composer: send files, documents or a location,
@@ -2979,7 +3056,7 @@ struct TextSelectionRows {
 
 /// The conversation's messages. `under` is how much of the list's top lies
 /// beneath the header, which a vibrant window lays over it.
-fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
+fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f32) {
     let palette = app.palette;
     // Taken up front: `names_or` below borrows the rest of `app` for the
     // whole function, so a pending scroll must come out before that.
@@ -3416,7 +3493,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 && held_inside
                 && let Some(pointer) = ui.input(|input| input.pointer.latest_pos())
             {
-                let delta = edge_scroll(pointer.y, viewport.top(), viewport.bottom());
+                let delta = edge_scroll(pointer.y, viewport.top(), viewport.bottom() - below);
                 if delta != 0.0 {
                     if delta < 0.0 {
                         edge_scrolled_up = true;
@@ -3959,6 +4036,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         // room for the ring.
                                         let mut target = response.clone();
                                         target.rect = target.rect.expand(4.0);
+                                        // Custom: clear of the header and
+                                        // the composer floating over the
+                                        // list's ends.
+                                        target.rect.min.y -= under;
+                                        target.rect.max.y += below;
                                         target.scroll_to_me_animation(
                                             None,
                                             egui::style::ScrollAnimation::none(),
@@ -4161,6 +4243,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         typing_bubble(ui, &view, &typing);
                     }
                     ui.add_space(4.0);
+                    // Custom: the newest message rests above the floating
+                    // composer, with the view scrolled to its end.
+                    if below > 0.0 {
+                        ui.add_space(below);
+                    }
                     // An explicit jump (Ctrl+End, or the return-to-bottom
                     // button) wins over a message bubble's retained keyboard
                     // focus; other triggers still defer to it, so an
@@ -4421,7 +4508,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // Show a return-to-bottom button while reading older messages.
     if !at_bottom {
         let rect = output.inner_rect;
-        let center = pos2(rect.right() - 34.0, rect.bottom() - 34.0);
+        let center = pos2(rect.right() - 34.0, rect.bottom() - below - 34.0);
         let button = Rect::from_center_size(center, Vec2::splat(40.0));
         let mut child = ui.new_child(
             egui::UiBuilder::new()

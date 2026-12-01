@@ -8,9 +8,51 @@
 //! only whether the desktop shows through the window is decided here, once
 //! per frame, and [`active`] tells the rest of the interface.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Custom: the slab of glass the sidebar floats on, in the interface's own
+/// points: where it lies in the window and how round its corners are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slab {
+    pub rect: egui::Rect,
+    pub radius: f32,
+}
+
+/// Where the interface drew the sidebar's slab in its last frame, if it did.
+static SLAB: Mutex<Option<Slab>> = Mutex::new(None);
+/// Whether the platform's own glass lies behind that slab.
+static NATIVE_GLASS: AtomicBool = AtomicBool::new(false);
+
+/// Custom: records where the sidebar's slab was drawn this frame, or that it
+/// was not. The platform's glass follows it at the next [`apply`].
+pub fn set_slab(slab: Option<Slab>) {
+    *SLAB.lock().unwrap_or_else(|p| p.into_inner()) = slab;
+}
+
+/// How far the window is in front, 0 to 1, as `f32` bits: eased by the
+/// caller as it gains and loses the keyboard.
+static IN_FRONT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Custom: records how far the window is in front this frame, 0 to 1.
+pub fn set_window_in_front(amount: f32) {
+    IN_FRONT.store(amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+/// Custom: how far the window is in front, 0 to 1. The platform's glass
+/// shows what is behind the window only while it is.
+pub fn window_in_front() -> f32 {
+    f32::from_bits(IN_FRONT.load(Ordering::Relaxed))
+}
+
+/// Custom: whether the platform's own glass (Liquid Glass, from macOS 26)
+/// lies behind the sidebar's slab, so the interface lays only a thin film
+/// over it.
+pub fn native_glass() -> bool {
+    NATIVE_GLASS.load(Ordering::Relaxed)
+}
 
 /// Whether the desktop shows through the window this frame: the Messages
 /// theme is on and the platform gave the window its material.
@@ -53,9 +95,17 @@ pub fn clear_color(window: egui::Color32) -> egui::Color32 {
 
 /// Gives the window its material while `palette` wants one, takes it away
 /// otherwise, and records which for [`active`]. Cheap to call every frame.
-pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, transparent: bool) {
+pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, transparent: bool, zoom: f32) {
     let wanted = palette.vibrant() && transparent;
-    ACTIVE.store(platform::apply(frame, palette, wanted), Ordering::Relaxed);
+    let shown = platform::apply(frame, palette, wanted);
+    ACTIVE.store(shown, Ordering::Relaxed);
+    // Custom: the platform's glass behind the sidebar's slab, where it has
+    // one, while the desktop shows through the window.
+    let slab = (*SLAB.lock().unwrap_or_else(|p| p.into_inner())).filter(|_| shown);
+    NATIVE_GLASS.store(
+        platform::slab(frame, palette, slab, zoom),
+        Ordering::Relaxed,
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -67,6 +117,15 @@ mod platform {
     pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, wanted: bool) -> bool {
         crate::macos::vibrancy(frame, palette, wanted);
         wanted
+    }
+
+    pub fn slab(
+        frame: &eframe::Frame,
+        palette: &crate::theme::Palette,
+        slab: Option<super::Slab>,
+        zoom: f32,
+    ) -> bool {
+        crate::macos::slab_glass(frame, palette, slab, zoom)
     }
 }
 
@@ -152,6 +211,16 @@ mod platform {
         *applied = Some((key.0, key.1, key.2, accepted));
         accepted
     }
+
+    /// Windows has no glass of its own to put behind the slab.
+    pub fn slab(
+        _frame: &eframe::Frame,
+        _palette: &crate::theme::Palette,
+        _slab: Option<super::Slab>,
+        _zoom: f32,
+    ) -> bool {
+        false
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -177,6 +246,16 @@ mod platform {
             std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
             std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
         )
+    }
+
+    /// No compositor here has glass of its own to put behind the slab.
+    pub fn slab(
+        _frame: &eframe::Frame,
+        _palette: &crate::theme::Palette,
+        _slab: Option<super::Slab>,
+        _zoom: f32,
+    ) -> bool {
+        false
     }
 
     /// Whether the session's compositor blurs translucent windows by itself:
@@ -215,6 +294,15 @@ mod platform {
     }
 
     pub fn apply(_frame: &eframe::Frame, _palette: &crate::theme::Palette, _wanted: bool) -> bool {
+        false
+    }
+
+    pub fn slab(
+        _frame: &eframe::Frame,
+        _palette: &crate::theme::Palette,
+        _slab: Option<super::Slab>,
+        _zoom: f32,
+    ) -> bool {
         false
     }
 }

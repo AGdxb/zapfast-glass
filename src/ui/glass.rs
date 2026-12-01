@@ -26,6 +26,16 @@ const SATURATION: f32 = 1.3;
 /// A paint callback that frosts `rect`, the bottom `fade` points easing from
 /// blurred to sharp.
 pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
+    frosted(rect, fade, false)
+}
+
+/// Custom: the same frost for the foot of a view, the other way up: the top
+/// `fade` points ease from sharp to blurred.
+pub fn shape_under(rect: egui::Rect, fade: f32) -> egui::Shape {
+    frosted(rect, fade, true)
+}
+
+fn frosted(rect: egui::Rect, fade: f32, under: bool) -> egui::Shape {
     egui::Shape::Callback(egui::PaintCallback {
         rect,
         callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
@@ -40,7 +50,7 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
             }
             if let Some((_, Some(glass))) = glass.as_mut() {
                 // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, fade) };
+                unsafe { glass.frost(gl, &info, fade, under) };
             }
         })),
     })
@@ -102,6 +112,7 @@ uniform sampler2D u_sharp;
 uniform sampler2D u_blur;
 uniform float u_fade;
 uniform float u_saturation;
+uniform float u_under;
 in vec2 v_uv;
 out vec4 o_color;
 void main() {
@@ -109,7 +120,9 @@ void main() {
     float luma = dot(blur.rgb, vec3(0.2126, 0.7152, 0.0722));
     // Colours are premultiplied, so they stay within their alpha.
     blur.rgb = clamp(mix(vec3(luma), blur.rgb, u_saturation), 0.0, blur.a);
-    float frost = u_fade > 0.0 ? smoothstep(0.0, u_fade, v_uv.y) : 1.0;
+    // From the bottom up, or at the foot of a view from the top down.
+    float along = mix(v_uv.y, 1.0 - v_uv.y, u_under);
+    float frost = u_fade > 0.0 ? smoothstep(0.0, u_fade, along) : 1.0;
     o_color = mix(texture(u_sharp, v_uv), blur, frost);
 }
 ";
@@ -139,7 +152,13 @@ impl Glass {
     }
 
     /// Blurs the region of the bound framebuffer under `info`'s rectangle.
-    unsafe fn frost(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, fade: i32) {
+    unsafe fn frost(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        fade: i32,
+        under: bool,
+    ) {
         let region = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
         let (x, y, w, h) = (
@@ -215,6 +234,7 @@ impl Glass {
             gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
             gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
             gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
+            gl.uniform_1_f32(uniform("u_under").as_ref(), if under { 1.0 } else { 0.0 });
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE0);

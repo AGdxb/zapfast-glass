@@ -409,3 +409,145 @@ pub fn vibrancy(frame: &eframe::Frame, palette: &crate::theme::Palette, on: bool
         }
     });
 }
+
+thread_local! {
+    /// Custom: Apple's own glass behind the sidebar's slab, where it was last
+    /// put (x, y, width, height and corner radius, in AppKit's points), and
+    /// whether it is drawn dark.
+    static SLAB_GLASS: RefCell<Option<(objc2::rc::Retained<objc2_app_kit::NSView>, [f64; 5], bool)>> =
+        const { RefCell::new(None) };
+}
+
+/// Custom: puts an `NSGlassEffectView`, the Liquid Glass of macOS 26 and
+/// later, behind the window's content where the interface draws the
+/// sidebar's `slab`, or takes it away. Returns whether it is there. The
+/// class is looked up by name, so on an earlier macOS, which has none, the
+/// slab keeps the sidebar material alone. Cheap to call every frame: the
+/// view is touched only when the slab moves or the palette changes.
+pub fn slab_glass(
+    frame: &eframe::Frame,
+    palette: &crate::theme::Palette,
+    slab: Option<crate::backdrop::Slab>,
+    zoom: f32,
+) -> bool {
+    use objc2::msg_send;
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::AnyClass;
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSView, NSWindowOrderingMode,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Some(class) = AnyClass::get(c"NSGlassEffectView") else {
+        return false;
+    };
+    if objc2::MainThreadMarker::new().is_none() {
+        return false;
+    }
+    let Ok(handle) = frame.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return false;
+    };
+    // SAFETY: eframe supplies a live NSView, and this runs on its main thread.
+    let content = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+    // SAFETY: as above; the content view's parent is the window's frame view.
+    let Some(frame_view) = (unsafe { content.superview() }) else {
+        return false;
+    };
+    SLAB_GLASS.with_borrow_mut(|slot| {
+        // A closed window took its view with it.
+        let current = slot.as_ref().is_some_and(|(view, ..)| {
+            // SAFETY: the view is ours and alive; read on the main thread.
+            unsafe { view.superview() }.is_some_and(|parent| parent == frame_view)
+        });
+        if !current {
+            *slot = None;
+        }
+        let Some(slab) = slab else {
+            if let Some((view, ..)) = slot.take() {
+                view.removeFromSuperview();
+            }
+            return false;
+        };
+        // The interface's points are AppKit's times the zoom, from the
+        // content view's top left; AppKit counts from the bottom unless the
+        // parent is flipped.
+        let zoom = f64::from(zoom);
+        let base = content.frame();
+        let width = f64::from(slab.rect.width()) * zoom;
+        let height = f64::from(slab.rect.height()) * zoom;
+        let x = base.origin.x + f64::from(slab.rect.left()) * zoom;
+        let y = if frame_view.isFlipped() {
+            base.origin.y + f64::from(slab.rect.top()) * zoom
+        } else {
+            base.origin.y + base.size.height - f64::from(slab.rect.bottom()) * zoom
+        };
+        let place = [x, y, width, height, f64::from(slab.radius) * zoom];
+        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+        if slot.is_none() {
+            // SAFETY: `NSGlassEffectView` is an `NSView` made with
+            // `initWithFrame:`, on the main thread.
+            let view: Retained<NSView> = unsafe {
+                let made: Allocated<NSView> = msg_send![class, alloc];
+                msg_send![made, initWithFrame: rect]
+            };
+            frame_view.addSubview_positioned_relativeTo(
+                &view,
+                NSWindowOrderingMode::Below,
+                Some(content),
+            );
+            // Placed and flipped to the palette's appearance below.
+            *slot = Some((view, [f64::NAN; 5], !palette.dark));
+        }
+        if let Some((view, placed, dark)) = slot.as_mut() {
+            if *placed != place {
+                view.setFrame(rect);
+                // SAFETY: `cornerRadius` is a CGFloat property of the class.
+                let _: () = unsafe { msg_send![&**view, setCornerRadius: place[4]] };
+                *placed = place;
+            }
+            if *dark != palette.dark {
+                // SAFETY: AppKit's constants, read on the main thread.
+                let name = unsafe {
+                    if palette.dark {
+                        NSAppearanceNameDarkAqua
+                    } else {
+                        NSAppearanceNameAqua
+                    }
+                };
+                view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+                // Untinted, Apple's dark glass is a mid grey over most
+                // desktops. A tint of its own keeps its lit edge and its
+                // bending, and brings it down to the theme's black-grey; the
+                // light glass is left as it comes.
+                // SAFETY: `tintColor` is an optional NSColor property of the
+                // class, and `NSColor` makes the colour on the main thread.
+                unsafe {
+                    if palette.dark {
+                        let tint: Retained<objc2::runtime::NSObject> = msg_send![
+                            objc2::class!(NSColor),
+                            colorWithSRGBRed: 0.0f64,
+                            green: 0.0f64,
+                            blue: 0.0f64,
+                            alpha: DARK_SLAB_TINT
+                        ];
+                        let _: () = msg_send![&**view, setTintColor: &*tint];
+                    } else {
+                        let none: Option<&objc2::runtime::NSObject> = None;
+                        let _: () = msg_send![&**view, setTintColor: none];
+                    }
+                }
+                *dark = palette.dark;
+            }
+        }
+        true
+    })
+}
+
+/// Custom: how much black Apple's dark glass behind the sidebar is tinted
+/// with.
+const DARK_SLAB_TINT: f64 = 0.62;

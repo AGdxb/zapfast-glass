@@ -16,6 +16,7 @@ pub mod image_preview;
 pub mod info;
 pub mod keys;
 pub mod labels;
+pub(crate) mod liquid;
 pub mod list_nav;
 pub mod locations;
 pub mod lock;
@@ -170,11 +171,21 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if macos_title_strip(app, ui.ctx()) {
         title_strip(app, ui);
     }
+    // Custom: beside a conversation the rail and the list float together on
+    // one slab of glass, drawn beneath them once both are placed.
+    let floats = app.palette.vibrant() && full_list && !narrow(ui.ctx()) && !crowded;
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(sidebar_floats_id(), floats));
+    let slab_at = floats.then(|| ui.painter().add(egui::Shape::Noop));
     if !narrow(ui.ctx()) && !crowded {
         rail::show(app, ui, !full_list);
         if full_list {
             chats::show(app, ui);
         }
+    }
+    match slab_at {
+        Some(at) => slab(app, ui, at),
+        None => crate::backdrop::set_slab(None),
     }
     let search_overlay = pane::show(app, ui);
     let info_overlay = info::show(app, ui);
@@ -206,6 +217,149 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if let Some(region) = info_overlay {
         info::show_overlay(app, ui.ctx(), region);
     }
+}
+
+/// Custom: the room between the sidebar's slab of glass and the window's
+/// edges, and between it and the conversation.
+pub(crate) const SLAB_GAP: f32 = 6.0;
+/// Custom: how round the slab's corners are, inside the window's own.
+pub(crate) const SLAB_RADIUS: f32 = 14.0;
+
+fn sidebar_floats_id() -> egui::Id {
+    egui::Id::new("sidebar-floats")
+}
+
+/// Custom: whether the rail and the chat list float on a slab of glass this
+/// frame, a gap in from the window's edges: in the Messages style, beside a
+/// conversation.
+pub(crate) fn sidebar_floats(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(sidebar_floats_id()))
+        .unwrap_or(false)
+}
+
+/// Where the sidebar's slab was drawn in the last frame, for layout tests.
+pub(crate) fn slab_rect_id() -> egui::Id {
+    egui::Id::new("sidebar-slab")
+}
+
+/// Custom: draws the slab the rail and the list float on, in the place
+/// reserved beneath them: the window's own colour around it, a film of the
+/// sidebar's over whatever glass the platform put behind the window, and
+/// its lit edge.
+fn slab(app: &App, ui: &egui::Ui, at: egui::layers::ShapeIdx) {
+    let ctx = ui.ctx();
+    let rail = ctx.data(|data| data.get_temp::<egui::Rect>(rail::rect_id()));
+    let list = ctx.data(|data| data.get_temp::<egui::Rect>(chats::panel_rect_id()));
+    let (Some(rail), Some(list)) = (rail, list) else {
+        crate::backdrop::set_slab(None);
+        return;
+    };
+    let around = rail.union(list);
+    let pane = around.shrink(SLAB_GAP);
+    ctx.data_mut(|data| data.insert_temp(slab_rect_id(), pane));
+    crate::backdrop::set_slab(Some(crate::backdrop::Slab {
+        rect: pane,
+        radius: SLAB_RADIUS,
+    }));
+    let palette = &app.palette;
+    let surround = slab_surround(app);
+    let radius = CornerRadius::from(SLAB_RADIUS);
+    let rim = liquid::Lens {
+        tint: egui::Color32::TRANSPARENT,
+        frost: 0.0,
+        bend: 0.0,
+        bezel: SLAB_RADIUS,
+        rim: if palette.dark { 0.75 } else { 0.9 },
+        glow: 0.0,
+        shade: 0.0,
+        backdrop: false,
+        ..liquid::Lens::floating(palette, pane, SLAB_RADIUS)
+    };
+    ui.painter().set(
+        at,
+        egui::Shape::Vec(vec![
+            slab_surround_mesh(around, pane, SLAB_RADIUS, surround),
+            // The mesh's curved edges are not antialiased; this line is.
+            egui::Shape::rect_stroke(
+                pane,
+                radius,
+                Stroke::new(1.0, surround),
+                egui::StrokeKind::Outside,
+            ),
+            egui::Shape::rect_filled(pane, radius, palette.sidebar()),
+            liquid::shape(rim),
+        ]),
+    );
+}
+
+/// Custom: the colour of the window around the sidebar's slab: the
+/// conversation's own background, so the slab floats over it.
+fn slab_surround(app: &App) -> egui::Color32 {
+    let conversation =
+        app.page == Page::Chats || (app.page == Page::Calls && app.current_chat().is_some());
+    if conversation {
+        app.wallpaper().color
+    } else {
+        central_background(app)
+    }
+}
+
+/// Custom: `outer` without the rounded rectangle `inner`, in one colour: a
+/// frame with a hole, so that nothing at all is painted where the slab's
+/// glass shows through the window.
+fn slab_surround_mesh(
+    outer: egui::Rect,
+    inner: egui::Rect,
+    radius: f32,
+    color: egui::Color32,
+) -> egui::Shape {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    const STEPS: usize = 10;
+    let mut mesh = egui::Mesh::default();
+    // Clockwise from the top left: each corner of the frame, then the arc of
+    // the hole's corner beside it.
+    let corners = [
+        (
+            outer.left_top(),
+            inner.left_top() + vec2(radius, radius),
+            PI,
+        ),
+        (
+            outer.right_top(),
+            inner.right_top() + vec2(-radius, radius),
+            PI + FRAC_PI_2,
+        ),
+        (
+            outer.right_bottom(),
+            inner.right_bottom() - vec2(radius, radius),
+            0.0,
+        ),
+        (
+            outer.left_bottom(),
+            inner.left_bottom() + vec2(radius, -radius),
+            FRAC_PI_2,
+        ),
+    ];
+    let per_corner = STEPS as u32 + 2;
+    for (corner, center, start) in corners {
+        mesh.colored_vertex(corner, color);
+        for step in 0..=STEPS {
+            let angle = start + FRAC_PI_2 * step as f32 / STEPS as f32;
+            mesh.colored_vertex(center + radius * vec2(angle.cos(), angle.sin()), color);
+        }
+    }
+    for index in 0..4u32 {
+        let corner = index * per_corner;
+        for step in 0..STEPS as u32 {
+            mesh.add_triangle(corner, corner + 1 + step, corner + 2 + step);
+        }
+        // The straight side on to the next corner.
+        let next = (index + 1) % 4 * per_corner;
+        let arc_end = corner + per_corner - 1;
+        mesh.add_triangle(corner, arc_end, next + 1);
+        mesh.add_triangle(corner, next + 1, next);
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// What a narrow window shows: the chat list, or what was opened from it.
