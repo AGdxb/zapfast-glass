@@ -1,0 +1,193 @@
+name: Glass build
+
+# Keeps this build on the newest ZapFast release, with its own look, and
+# publishes every new version as a release that the app's own updater
+# installs.
+#
+# Four times a day, and whenever main changes, it:
+#   1. merges the newest release of crmne/zapfast into main, if there is one
+#      this build does not stand on yet (glass/sync-upstream.sh);
+#   2. if the version (glass/version.sh) has no release here yet: runs the
+#      tests, builds and signs it (glass/build.sh), pushes the merge, and
+#      publishes the release.
+#
+# When ZapFast and this build have changed the same lines, nothing is
+# published: it opens an issue that names the files, and stops.
+#
+# Started by hand with "Rehearse" ticked, it goes through all of it, pushes
+# and publishes nothing, and leaves what it built as an artifact of the run.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: "Rehearse: build and sign, publish nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: glass-build
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Sync, build and publish
+    # Apple silicon.
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Sign commits as the workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Take in the newest ZapFast release
+        id: sync
+        run: |
+          before="$(git rev-parse HEAD)"
+          status=0
+          glass/sync-upstream.sh > sync.log 2>&1 || status=$?
+          cat sync.log
+          if [ "$status" -eq 2 ]; then
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+          if [ "$(git rev-parse HEAD)" != "$before" ]; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ask for a hand with a release that does not merge
+        if: steps.sync.outputs.conflict == 'true'
+        run: |
+          release="$(grep -m1 '^Taking in ZapFast' sync.log | sed 's/^Taking in //; s/ (from.*//')"
+          title="$release does not merge cleanly"
+          open="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')"
+          if [ -z "$open" ]; then
+            {
+              echo "The newest ZapFast release and this build changed the same lines, so it was not taken in automatically. Nothing was published, and the current version keeps working."
+              echo
+              echo '```'
+              cat sync.log
+              echo '```'
+              echo
+              echo "To merge it by hand, see glass/MAINTAINING.md."
+            } > issue.md
+            gh issue create --title "$title" --body-file issue.md
+          fi
+          exit 1
+
+      - name: See whether this version is published
+        id: plan
+        env:
+          REHEARSE: ${{ inputs.rehearse }}
+        run: |
+          version="$(glass/version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "upstream=$(glass/version.sh --upstream)" >> "$GITHUB_OUTPUT"
+          echo "rev=$(tr -d '[:space:]' < glass/REV)" >> "$GITHUB_OUTPUT"
+          if [ "$REHEARSE" = "true" ]; then
+            echo "Rehearsing ZapFast $version: nothing will be pushed or published."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$version" >/dev/null 2>&1; then
+            echo "ZapFast $version is already published."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ZapFast $version is not published yet."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the Rust toolchain
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          channel="$(grep -m1 '^channel' rust-toolchain.toml | cut -d'"' -f2)"
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.plan.outputs.build == 'true'
+
+      - name: Test
+        if: steps.plan.outputs.build == 'true'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo test --locked --features demo --lib
+
+      - name: Build and sign
+        if: steps.plan.outputs.build == 'true'
+        env:
+          GLASS_SIGNING_KEY: ${{ secrets.GLASS_SIGNING_KEY }}
+        run: |
+          # The signature needs an OpenSSL that knows Ed25519; macOS's own does not.
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          glass/build.sh
+          test -s dist/checksums.txt.sig
+
+      - name: Keep what a rehearsal built
+        if: steps.plan.outputs.build == 'true' && steps.plan.outputs.publish != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-${{ steps.plan.outputs.version }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/checksums.txt
+            dist/checksums.txt.sig
+          retention-days: 7
+
+      - name: Push the merged release
+        if: steps.plan.outputs.publish == 'true' && steps.sync.outputs.merged == 'true'
+        run: git push origin HEAD:main
+
+      - name: Publish
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          UPSTREAM: ${{ steps.plan.outputs.upstream }}
+          REV: ${{ steps.plan.outputs.rev }}
+        run: |
+          {
+            echo "ZapFast $UPSTREAM with the glass look, build $REV."
+            echo
+            echo "**Already have it?** The app updates itself: it shows a notice when this version is ready, or look in Settings."
+            echo
+            echo "**New here?** Download \`ZapFast-v$VERSION-macos-arm64.zip\` (Apple silicon Macs), unzip it, move ZapFast to Applications, then run this once in Terminal and open it:"
+            echo
+            echo '```sh'
+            echo 'xattr -dr com.apple.quarantine /Applications/ZapFast.app'
+            echo '```'
+            echo
+            echo "What ZapFast $UPSTREAM itself brought: https://github.com/crmne/zapfast/releases/tag/v$UPSTREAM"
+          } > notes.md
+          gh release create "v$VERSION" \
+            --target "$(git rev-parse HEAD)" \
+            --title "ZapFast $VERSION" \
+            --notes-file notes.md \
+            dist/*.dmg dist/*.zip dist/checksums.txt dist/checksums.txt.sig
+
+      - name: Check that the app's updater would take it
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          GLASS_EXPECT_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          sleep 20
+          cargo test --locked --features demo --lib -- --ignored an_older_copy_would_take_the_published_release
