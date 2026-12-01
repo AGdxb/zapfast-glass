@@ -90,8 +90,18 @@ mod tests {
             current_version: "0.0.1",
             ..CONFIG
         };
-        let transport = ReqwestTransport::new(reqwest::blocking::Client::builder()).unwrap();
-        let updater = Updater::new(older, transport);
+        // GitHub answers few questions an hour from an address many share,
+        // as a workflow's machine does; with the workflow's token it answers.
+        let mut builder = reqwest::blocking::Client::builder();
+        if let Ok(token) = std::env::var("GH_TOKEN") {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {token}").parse().expect("a token"),
+            );
+            builder = builder.default_headers(headers);
+        }
+        let updater = Updater::new(older, ReqwestTransport::new(builder).unwrap());
         let release = updater
             .check()
             .expect("GitHub answers")

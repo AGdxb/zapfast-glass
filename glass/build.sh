@@ -54,7 +54,17 @@ dmg="zapfast-v$version-macos-arm64.dmg"
 zip="ZapFast-v$version-macos-arm64.zip"
 ditto dist/app/ZapFast.app dist/dmg/ZapFast.app
 ln -s /Applications dist/dmg/Applications
-hdiutil create -quiet -volname "ZapFast" -srcfolder dist/dmg -ov -format UDZO "dist/$dmg"
+# hdiutil now and then finds the folder busy on a build machine; try again.
+for attempt in 1 2 3 4; do
+    if hdiutil create -quiet -volname "ZapFast" -srcfolder dist/dmg -ov -format UDZO "dist/$dmg"; then
+        break
+    fi
+    if [ "$attempt" = 4 ]; then
+        echo "Could not make the disk image." >&2
+        exit 1
+    fi
+    sleep 5
+done
 ditto -c -k --sequesterRsrc --keepParent dist/app/ZapFast.app "dist/$zip"
 rm -rf dist/dmg
 (cd dist && shasum -a 256 "$dmg" "$zip" > checksums.txt)
