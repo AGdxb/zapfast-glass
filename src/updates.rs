@@ -9,7 +9,13 @@ pub use fastframe_update::{
     CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Unsupported,
     Updater,
 };
-use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
+use fastframe_update::{MacConfig, MacTarget, ReqwestTransport, UpdateConfig};
+
+/// Custom: the GitHub repository of this build, `owner/name`: where its
+/// releases are published and its updater looks for them. One line in
+/// `glass/REPOSITORY`, so a copy of this build under another account only
+/// changes that file and the key beside it.
+pub const REPOSITORY: &str = include_str!("../glass/REPOSITORY").trim_ascii();
 
 /// ZapFast's releases and the names its installations have had.
 pub const CONFIG: UpdateConfig = UpdateConfig {
@@ -22,16 +28,15 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         executable_names: &[],
         legacy_bundle_names: &["FastsApp.app"],
     },
-    publisher_key: Some(include_str!("../assets/update-public-key.hex")),
-    // The next release key, backed up outside GitHub. Releases stay signed
-    // with the current key until installs trust this one too.
-    additional_publisher_keys: &[include_str!("../assets/update-public-key-next.hex")],
-    ..UpdateConfig::new(
-        "crmne/zapfast",
-        "ZapFast",
-        "zapfast",
-        env!("CARGO_PKG_VERSION"),
-    )
+    // Custom: this build updates itself from its own releases, which keep
+    // its look, and trusts only what its own key signed (glass/build.sh
+    // signs; the private half never enters the repository). The original
+    // project's releases would replace it with the stock app.
+    publisher_key: Some(include_str!("../glass/update-public-key.hex")),
+    additional_publisher_keys: &[],
+    // Built for Apple silicon only.
+    mac_target: MacTarget::Arm64Only,
+    ..UpdateConfig::new(REPOSITORY, "ZapFast", "zapfast", env!("CARGO_PKG_VERSION"))
 };
 
 /// An updater on the proxy-aware reqwest client.
@@ -52,6 +57,51 @@ mod tests {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(CONFIG.slug, "zapfast");
+    }
+
+    /// Custom: this build looks for its own releases, never the original
+    /// project's, and carries its own key.
+    #[test]
+    fn this_build_updates_from_its_own_repository_with_its_own_key() {
+        assert_ne!(CONFIG.repository, "crmne/zapfast");
+        assert_eq!(CONFIG.repository, REPOSITORY);
+        let (owner, name) = REPOSITORY.split_once('/').expect("owner/name");
+        assert!(!owner.is_empty() && !name.is_empty() && !name.contains(char::is_whitespace));
+        let key = CONFIG.publisher_key.expect("a publisher key").trim();
+        assert_eq!(key.len(), 64);
+        assert_ne!(
+            key,
+            include_str!("../assets/update-public-key.hex").trim(),
+            "the original project's key signs nothing this build installs"
+        );
+        assert!(CONFIG.additional_publisher_keys.is_empty());
+        assert_eq!(CONFIG.mac_target, MacTarget::Arm64Only);
+    }
+
+    /// Custom: asks GitHub what a much older copy of this build would be
+    /// offered, and checks it as that copy would before installing: the
+    /// newest release's checksums are signed by the key this build carries
+    /// and list the disk image for this Mac. The release workflow runs it
+    /// right after publishing, with the version it expects to find.
+    #[test]
+    #[ignore = "asks GitHub for this build's newest published release"]
+    fn an_older_copy_would_take_the_published_release() {
+        let older = UpdateConfig {
+            current_version: "0.0.1",
+            ..CONFIG
+        };
+        let transport = ReqwestTransport::new(reqwest::blocking::Client::builder()).unwrap();
+        let updater = Updater::new(older, transport);
+        let release = updater
+            .check()
+            .expect("GitHub answers")
+            .expect("a published release");
+        if let Ok(expected) = std::env::var("GLASS_EXPECT_VERSION") {
+            assert_eq!(release.version, expected);
+        }
+        updater
+            .verify(&release)
+            .expect("signed by this build's key, with this Mac's download");
     }
 
     #[test]

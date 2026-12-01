@@ -803,7 +803,12 @@ fn device_name() -> String {
 
 /// App version in WhatsApp device-property format.
 fn app_version() -> wa::device_props::AppVersion {
-    let mut parts = env!("CARGO_PKG_VERSION")
+    // Custom: WhatsApp is told the version of the ZapFast release this build
+    // stands on, exactly as the stock app tells it. This build's own number
+    // (glass/version.sh), which glass/build.sh writes into the package for
+    // the updater's sake, is no business of WhatsApp's.
+    let mut parts = option_env!("GLASS_UPSTREAM_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
         .split('.')
         .map(|part| part.parse::<u32>().ok());
     {

@@ -1109,6 +1109,22 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
                 "https://github.com/oxidezap/whatsapp-rust".to_owned(),
             ));
         }
+        // Custom: where this build, which is not the original project's,
+        // comes from.
+        theme::text(ui, "·", theme::regular(13.0), palette.dim);
+        if theme::link(
+            ui,
+            crate::i18n::gettext(app.locale, "This build"),
+            theme::medium(13.0),
+            palette.link,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::OpenUrl(format!(
+                "https://github.com/{}",
+                crate::updates::REPOSITORY
+            )));
+        }
     });
     ui.add_space(4.0);
     if super::widgets::credit(ui, &palette, app.locale) {
