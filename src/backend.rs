@@ -23,6 +23,7 @@ pub(crate) mod sticker_import;
 mod sticker_maker;
 pub(crate) mod sticker_store;
 mod worker;
+pub(crate) use worker::whatsapp_audio_mime;
 pub use worker::{PINNED_CHATS, PLUS_PINNED_CHATS, host_owned_presence};
 
 /// Result of a deletion request, without protocol errors crossing the bridge.
@@ -281,7 +282,12 @@ pub enum Command {
         chat: ChatId,
         text: String,
     },
-    /// Marks a visible chat read and optionally sends receipts.
+    /// A change to this account's local read-receipt settings.
+    ReadPolicy {
+        defer: bool,
+        receipts: bool,
+    },
+    /// Marks a chat read and optionally sends receipts.
     MarkRead {
         chat: ChatId,
         receipts: bool,

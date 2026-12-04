@@ -1114,6 +1114,36 @@ impl Archive {
         rows.collect()
     }
 
+    /// The unread messages at or before an accepted reply. A newer arrival
+    /// can already be in the archive when the send completes.
+    pub fn unread_incoming_before_reply(
+        &self,
+        chat: &str,
+        limit: u32,
+        reply: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let mut statement = self.connection.prepare(
+            "WITH unread AS (
+                 SELECT id, sender, timestamp, history_order, rowid FROM messages
+                 WHERE chat = ?1 AND from_me = 0
+                 AND id NOT LIKE 'zapfast-call-%' AND id NOT LIKE 'zapfast-timer-%'
+                 AND timestamp >= COALESCE((SELECT read_through FROM chats WHERE id = ?1), -1)
+                 ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC,
+                          rowid DESC LIMIT ?2
+             )
+             SELECT unread.id, unread.sender FROM unread
+             JOIN messages boundary ON boundary.chat = ?1 AND boundary.id = ?3
+             WHERE (unread.timestamp, COALESCE(unread.history_order, 9223372036854775807),
+                    unread.rowid) <
+                   (boundary.timestamp, COALESCE(boundary.history_order, 9223372036854775807),
+                    boundary.rowid)",
+        )?;
+        let rows = statement.query_map(params![chat, i64::from(limit), reply], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect()
+    }
+
     /// Records an attachment's local path.
     pub fn set_media_path(&self, chat: &str, id: &str, path: &Path) -> Result<Option<Message>> {
         self.put_media_path(chat, id, Some(path))

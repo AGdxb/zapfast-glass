@@ -2834,6 +2834,8 @@ pub enum Action {
         composing: bool,
     },
     MarkRead(ChatId),
+    /// Explicitly send receipts for one chat, even with automatic receipts off.
+    SendReadReceipts(ChatId),
     /// Marks a read chat unread, here and on the phone; does not invent a
     /// pending count.
     MarkUnread(ChatId),
@@ -2877,6 +2879,8 @@ pub enum Action {
         chat: ChatId,
         message: String,
     },
+    /// Plays or pauses a staged audio attachment without sending it.
+    PlayAttachmentAudio(crate::app::AttachmentId),
     /// Plays or pauses a downloaded voice or audio message.
     PlayVoice {
         message: String,

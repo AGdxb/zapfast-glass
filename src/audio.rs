@@ -356,6 +356,14 @@ impl Player {
             .map(|loaded| loaded.message.as_str())
     }
 
+    /// The current clip including one still being decoded.
+    pub(crate) fn loading_or_current(&self) -> Option<&str> {
+        self.decoding
+            .as_ref()
+            .map(|clip| clip.message.as_str())
+            .or_else(|| self.current())
+    }
+
     /// Plays or pauses the clip in the player, whichever chat is on screen.
     pub fn toggle_current(&mut self) -> Result<(), String> {
         match self.current().map(str::to_owned) {
