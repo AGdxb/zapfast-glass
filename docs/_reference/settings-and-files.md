@@ -119,6 +119,9 @@ name or description, in the interface language or in English.
 
 **Appearance**
 
+- **Liquid Glass reply preview**: use Glass on the reply preview above the
+  composer. The preview is solid by default.
+
 - **Theme**: dark, light, follow the system, Messages, or a local JSON
   palette from the themes folder. See [Making a theme]({{ '/themes/' | relative_url }}).
   **Messages** follows the system's light or dark appearance in macOS's
@@ -211,6 +214,11 @@ name or description, in the interface language or in English.
 
 **Privacy**
 
+- **Defer read receipts**: keep chats unread while viewing them. A successful
+  reply, **Mark as read**, or **Send read receipts** below the newest unread
+  message clears the unread state. The in-chat button sends receipts for that
+  chat even when the local **Send read receipts** switch is off. It respects
+  WhatsApp's account-level privacy setting for direct messages.
 - **Send read receipts**: the blue ticks others see, subject to the account
   setting below. When account read receipts are off, read ticks are also hidden
   on outgoing direct messages in the conversation, chat list, and Message info,

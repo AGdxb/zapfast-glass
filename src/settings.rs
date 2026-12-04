@@ -458,6 +458,8 @@ pub struct Settings {
     pub auto_download: bool,
     /// Show the default doodle wallpaper behind conversations.
     pub show_wallpaper: bool,
+    /// Use Liquid Glass on the reply preview above the composer.
+    pub glass_reply_preview: bool,
     /// Custom: the colour of your own bubbles in the Messages style, and of
     /// the accent that goes with them, as red, green and blue. `None` is
     /// WhatsApp's green.
@@ -575,6 +577,7 @@ impl Default for Settings {
             send_typing: true,
             auto_download: true,
             show_wallpaper: true,
+            glass_reply_preview: false,
             bubble_color: None,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,
@@ -838,6 +841,8 @@ impl Settings {
 #[serde(default)]
 pub struct AccountSettings {
     pub send_read_receipts: bool,
+    /// Leave viewed chats unread until a reply succeeds or they are marked read.
+    pub defer_read_receipts: bool,
     pub send_typing: bool,
     #[serde(alias = "auto_download_images")]
     pub auto_download: bool,
@@ -864,6 +869,7 @@ impl Default for AccountSettings {
     fn default() -> Self {
         Self {
             send_read_receipts: true,
+            defer_read_receipts: false,
             send_typing: true,
             auto_download: true,
             last_chat: None,
@@ -882,6 +888,7 @@ impl AccountSettings {
     pub fn from_legacy(settings: &Settings) -> Self {
         Self {
             send_read_receipts: settings.send_read_receipts,
+            defer_read_receipts: false,
             send_typing: settings.send_typing,
             auto_download: settings.auto_download,
             last_chat: settings.last_chat.clone(),

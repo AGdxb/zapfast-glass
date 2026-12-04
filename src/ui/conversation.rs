@@ -1828,7 +1828,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         // private reply into an unquoted send. The worker
                         // resolves the original from the archive on Send.
                         let palette = app.palette;
-                        let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
+                        let strip = reply_preview_frame(ui, &palette, app.settings.glass_reply_preview, |ui| {
                             ui.set_width(ui.available_width().max(0.0));
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
@@ -2748,6 +2748,25 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
     strip_gap(ui);
 }
 
+fn reply_preview_frame<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    glass: bool,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let frame = strip_frame(palette);
+    if glass {
+        widgets::raised(ui, palette, frame, add)
+    } else {
+        let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+        frame
+            .fill(Color32::from_rgb(r, g, b))
+            .stroke(Stroke::new(1.0, palette.outline))
+            .corner_radius(CornerRadius::same(10))
+            .show(ui, add)
+    }
+}
+
 fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
     let palette = app.palette;
     let who = if quoted.from_me {
@@ -2756,7 +2775,7 @@ fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
         app.display_name_or(&quoted.sender, quoted.sender_name.as_deref())
     };
     let summary = markup::plain(&quoted.summary_in(app.locale), &app.mention_list(quoted));
-    let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
+    let strip = reply_preview_frame(ui, &palette, app.settings.glass_reply_preview, |ui| {
         ui.set_width(ui.available_width().max(0.0));
         ui.horizontal(|ui| {
             // Custom: a reply arrow, as the quote in a bubble has, not a bar.
@@ -3418,6 +3437,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             unread_divider_message(&conversation.messages, divider.count)
                 .map(|message| (message.id.clone(), divider.count, divider.placed))
         });
+    let receipt_message = manual_receipt_message(
+        chat,
+        &conversation.messages,
+        &app.account().settings,
+        app.account_receipts_off,
+    );
+    let receipt_label = crate::i18n::gettext(app.locale, "Send read receipts");
     let mut divider_placed = false;
     let selection: Option<Vec<String>> = app
         .selection
@@ -4360,6 +4386,25 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                                 {
                                     response.scroll_to_me(Some(Align::Center));
                                     anchored = true;
+                                }
+                                if selection.is_none() && receipt_message.is_some_and(row_contains)
+                                {
+                                    ui.vertical_centered(|ui| {
+                                        let button = ui.add_enabled(
+                                            app.is_connected(),
+                                            egui::Button::new(
+                                                egui::RichText::new(receipt_label.as_ref())
+                                                    .font(theme::semibold(12.0))
+                                                    .color(palette.accent),
+                                            )
+                                            .small()
+                                            .frame(false),
+                                        );
+                                        theme::reveal_focus(&button);
+                                        if button.clicked() {
+                                            actions.push(Action::SendReadReceipts(chat.id.clone()));
+                                        }
+                                    });
                                 }
                                 ui.unique_id()
                             },
@@ -5384,6 +5429,24 @@ fn unread_divider_message(messages: &[Message], count: u32) -> Option<&Message> 
         .rev()
         .filter(|message| !message.from_me && !crate::model::local_message_id(&message.id))
         .nth(count.saturating_sub(1) as usize)
+}
+
+/// The newest unread message owns the manual receipt control.
+fn manual_receipt_message<'a>(
+    chat: &Chat,
+    messages: &'a [Message],
+    settings: &crate::settings::AccountSettings,
+    account_receipts_off: bool,
+) -> Option<&'a str> {
+    use crate::model::ChatKind;
+    if chat.unread == 0
+        || !settings.defer_read_receipts
+        || chat.kind == ChatKind::Broadcast
+        || (chat.kind == ChatKind::Direct && account_receipts_off)
+    {
+        return None;
+    }
+    unread_divider_message(messages, 1).map(|message| message.id.as_str())
 }
 
 /// The system row a disappearing-message timer change leaves in the
@@ -12866,6 +12929,80 @@ mod tests {
         assert_eq!(unread_divider_message(&rows, 1).unwrap().id, "newest");
         // Neither local row is counted, so the second real message is chosen.
         assert_eq!(unread_divider_message(&rows, 2).unwrap().id, "old");
+    }
+
+    #[test]
+    fn manual_receipts_appear_under_the_newest_unread_message_in_each_chat() {
+        let mut group = Chat::new("123@g.us".into(), "Group".into());
+        group.unread = 2;
+        let mut direct = Chat::new("123@s.whatsapp.net".into(), "Direct".into());
+        direct.unread = 2;
+        let mut rows = [
+            message(Content::text("earlier")),
+            message(Content::text("newest")),
+            message(Content::text("my draft")),
+        ];
+        rows[0].id = "earlier".into();
+        rows[0].from_me = false;
+        rows[1].id = "newest".into();
+        rows[1].from_me = false;
+        rows[2].from_me = true;
+        let settings = crate::settings::AccountSettings {
+            defer_read_receipts: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            manual_receipt_message(&group, &rows, &settings, true),
+            Some("newest")
+        );
+        assert_eq!(
+            manual_receipt_message(&direct, &rows, &settings, false),
+            Some("newest")
+        );
+        assert_eq!(
+            manual_receipt_message(&direct, &rows, &settings, true),
+            None
+        );
+        group.unread = 0;
+        assert_eq!(manual_receipt_message(&group, &rows, &settings, true), None);
+        group.unread = 1;
+        let disabled = crate::settings::AccountSettings {
+            send_read_receipts: false,
+            ..settings
+        };
+        assert_eq!(
+            manual_receipt_message(&group, &rows, &disabled, true),
+            Some("newest")
+        );
+    }
+
+    #[test]
+    fn reply_preview_is_opaque_by_default_and_can_use_glass() {
+        let palette = Palette::messages();
+        assert!(palette.vibrant());
+        assert!(!crate::settings::Settings::default().glass_reply_preview);
+        let ctx = egui::Context::default();
+        let solid = ctx.run_ui(egui::RawInput::default(), |ui| {
+            reply_preview_frame(ui, &palette, false, |ui| {
+                ui.label("Replying");
+            });
+        });
+        let glass = ctx.run_ui(egui::RawInput::default(), |ui| {
+            reply_preview_frame(ui, &palette, true, |ui| {
+                ui.label("Replying");
+            });
+        });
+        let is_solid = |output: &egui::FullOutput| {
+            let [r, g, b, _] = palette.bubble_in.to_srgba_unmultiplied();
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if rect.fill == Color32::from_rgb(r, g, b)
+                        && rect.corner_radius == CornerRadius::same(10)
+                )
+            })
+        };
+        assert!(is_solid(&solid));
+        assert!(!is_solid(&glass));
     }
 
     #[test]

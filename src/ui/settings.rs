@@ -380,6 +380,14 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "The little drawings over the chat's background."),
         |settings| &mut settings.show_wallpaper,
     );
+    appearance.toggle(
+        translated(locale, "Liquid Glass reply preview"),
+        translated(
+            locale,
+            "Use glass on the reply preview above the message box.",
+        ),
+        |settings| &mut settings.glass_reply_preview,
+    );
     if app.settings.theme == ThemeChoice::Messages && app.settings.custom_theme.is_none() {
         appearance.row(
             translated(locale, "Bubble colour"),
@@ -599,6 +607,14 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "Send read receipts"),
         receipts_note,
         |settings| &mut settings.send_read_receipts,
+    );
+    privacy.account_toggle(
+        translated(locale, "Defer read receipts"),
+        translated(
+            locale,
+            "Keep direct and group chats unread until you send a reply or choose Mark as read.",
+        ),
+        |settings| &mut settings.defer_read_receipts,
     );
     privacy.account_toggle(
         translated(locale, "Show when you are typing"),
@@ -2065,8 +2081,23 @@ fn account_toggle(
         changed = response.changed();
     });
     if changed {
-        *field(&mut app.account_mut().settings) = value;
-        app.account_mut().mark_settings_dirty();
+        let account = app.account_mut();
+        let before = (
+            account.settings.defer_read_receipts,
+            account.settings.send_read_receipts,
+        );
+        *field(&mut account.settings) = value;
+        let after = (
+            account.settings.defer_read_receipts,
+            account.settings.send_read_receipts,
+        );
+        account.mark_settings_dirty();
+        if before != after {
+            account.backend.send(crate::backend::Command::ReadPolicy {
+                defer: after.0,
+                receipts: after.1,
+            });
+        }
     }
 }
 

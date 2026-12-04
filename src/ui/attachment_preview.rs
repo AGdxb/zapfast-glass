@@ -250,7 +250,12 @@ fn tile(
             .corner_radius(4.0)
             .paint_at(ui, rect.shrink(4.0));
     } else {
-        theme::paint_icon(ui, Icon::FileText, rect, 24.0, palette.secondary);
+        let icon = if item.item.audio_file().is_some() {
+            Icon::Music
+        } else {
+            Icon::FileText
+        };
+        theme::paint_icon(ui, icon, rect, 24.0, palette.secondary);
     }
     if selected {
         ui.painter().rect_stroke(
@@ -297,6 +302,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let target = item.id;
     let can_edit = editable(&item.item);
     let name = file_name(&item.item);
+    let audio = item.item.audio_file().map(|_| {
+        app.player
+            .status(&crate::app::attachment_audio_id(target))
+            .state
+    });
     let mut edit = false;
     let mut close = false;
     ui.painter()
@@ -355,8 +365,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .layout(Layout::top_down(Align::Center)),
             );
             body.add_space((rect.height() / 2.0 - 65.0).max(0.0));
-            let (icon, _) = body.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
-            theme::paint_icon(&body, Icon::FileText, icon, 54.0, palette.secondary);
+            if audio == Some(crate::audio::State::Loading) {
+                body.spinner();
+            } else if let Some(state) = audio {
+                let (icon, label) = if state == crate::audio::State::Playing {
+                    (Icon::Pause, "Pause audio")
+                } else {
+                    (Icon::Play, "Play audio")
+                };
+                if theme::icon_button(
+                    &mut body,
+                    icon,
+                    32.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    &crate::i18n::gettext(app.locale, label),
+                )
+                .tab_stop(Stop::ReviewAudio)
+                .clicked()
+                {
+                    app.actions.push(Action::PlayAttachmentAudio(target));
+                }
+            } else {
+                let (icon, _) = body.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
+                theme::paint_icon(&body, Icon::FileText, icon, 54.0, palette.secondary);
+            }
             body.add(egui::Label::new(egui::RichText::new(name).color(palette.text)).wrap());
             let size = match &item.item {
                 Pending::Picture { .. } => None,

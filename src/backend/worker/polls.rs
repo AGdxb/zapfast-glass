@@ -477,6 +477,9 @@ impl Worker {
         let raw = creation_archive(&row.content, &created.secret).encode_to_vec();
         let _ = self.archive.mark_poll_history(&chat, &row.id);
         self.poll_history.finish(&chat, &row.id);
+        if self.defer_read_receipts {
+            self.mark_read(chat.clone(), self.send_read_receipts);
+        }
         self.store_message(row, Some(raw), None);
         if ChatKind::from_id(&chat) == ChatKind::Group {
             self.save_group_recipients(&chat, &created.id, &created.recipients);

@@ -1184,7 +1184,21 @@ pub struct ComposerMention {
     name: String,
 }
 
+const ATTACHMENT_AUDIO_PREFIX: &str = "zapfast-attachment-audio-";
+
+pub(crate) fn attachment_audio_id(target: AttachmentId) -> String {
+    format!("{ATTACHMENT_AUDIO_PREFIX}{target}")
+}
+
 impl Pending {
+    pub(crate) fn audio_file(&self) -> Option<&std::path::Path> {
+        let Self::File(path) = self else {
+            return None;
+        };
+        crate::backend::whatsapp_audio_mime(mime_guess2::from_path(path).first_raw()?)?;
+        Some(path)
+    }
+
     /// Whether the composer can preview the file as an image.
     pub fn is_picture_file(path: &std::path::Path) -> bool {
         mime_guess2::from_path(path)
@@ -5240,6 +5254,7 @@ impl App {
             }
         }
         if is_open
+            && !self.account().settings.defer_read_receipts
             && (!chat.locked || self.locked_folder_open())
             && chat.unread > 0
             && self.window_focused
@@ -6151,6 +6166,10 @@ impl App {
     }
 
     fn mark_read(&mut self, chat: &str) {
+        self.mark_read_with_receipts(chat, self.account().settings.send_read_receipts);
+    }
+
+    fn mark_read_with_receipts(&mut self, chat: &str, receipts: bool) {
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
         if let Some(known) = self.chat_mut(chat) {
@@ -6161,7 +6180,7 @@ impl App {
         // Clear local unread state regardless of receipt settings.
         self.backend.send(Command::MarkRead {
             chat: chat.to_owned(),
-            receipts: self.account().settings.send_read_receipts,
+            receipts,
         });
     }
 
@@ -6362,9 +6381,10 @@ impl App {
         {
             self.fetch_older(&id, false);
         }
-        if self
-            .chat(&id)
-            .is_some_and(|chat| chat.unread > 0 || chat.marked_unread)
+        if !self.account().settings.defer_read_receipts
+            && self
+                .chat(&id)
+                .is_some_and(|chat| chat.unread > 0 || chat.marked_unread)
         {
             self.mark_read(&id);
         }
@@ -7765,6 +7785,7 @@ impl App {
                 }
             }
             Action::MarkRead(chat) => self.mark_read(&chat),
+            Action::SendReadReceipts(chat) => self.mark_read_with_receipts(&chat, true),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
             Action::FetchOlder(chat) => self.fetch_older(&chat, true),
@@ -8600,6 +8621,26 @@ impl App {
                 self.pending.clear();
                 self.pending_view_once = false;
                 self.forget_unstaged_pictures();
+            }
+            Action::PlayAttachmentAudio(target) => {
+                if let Some(path) = self
+                    .staged_at(target)
+                    .and_then(|index| self.pending[index].item.audio_file())
+                    .map(std::path::Path::to_path_buf)
+                {
+                    self.video.stop();
+                    self.voice_wanted = None;
+                    self.voice_chat = None;
+                    self.voice_clip_chat = None;
+                    let preview = attachment_audio_id(target);
+                    if self.player.loading_or_current() != Some(preview.as_str()) {
+                        self.player.stop();
+                        self.player.set_speed(1.0);
+                    }
+                    if let Err(error) = self.player.toggle(&preview, &path) {
+                        self.toast_error(error);
+                    }
+                }
             }
             Action::PlayVoice { message, path } => self.play_voice(message, path),
             Action::PlayVideo { message, path } => self.play_video(message, path),
@@ -10810,6 +10851,15 @@ impl App {
 
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
+        if let Some(target) = self
+            .player
+            .loading_or_current()
+            .and_then(|id| id.strip_prefix(ATTACHMENT_AUDIO_PREFIX))
+            .and_then(|id| id.parse::<AttachmentId>().ok())
+            && (!self.chat_view() || self.app_lock.is_locked() || self.staged_at(target).is_none())
+        {
+            self.player.stop();
+        }
         if let Err(error) = self.player.poll() {
             self.toast_error(error);
         }
@@ -11450,6 +11500,7 @@ impl App {
         let regained_focus = focused && !self.window_focused;
         // Mark messages received while hidden as read on window return.
         if regained_focus
+            && !self.account().settings.defer_read_receipts
             && self.chat_view()
             && let Some(open) = self.open_chat.clone()
             && self.chat(&open).is_some_and(|chat| chat.unread > 0)
@@ -16757,6 +16808,50 @@ mod tests {
     }
 
     #[test]
+    fn pasted_m4a_can_be_previewed_and_is_sent_as_media() {
+        let directory = tempfile::tempdir().unwrap();
+        let clip = directory.path().join("VoiceThing fixture.m4a");
+        std::fs::write(&clip, b"audio fixture").unwrap();
+        let (mut app, ctx) = clipboard_app();
+        clipboard_frame_with_files(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::Paste("VoiceThing fixture.m4a".into()),
+                paste_release(),
+            ],
+            Some(vec![clip.clone()]),
+            false,
+        );
+        let staged = &app.pending[0];
+        assert_eq!(staged.item.audio_file(), Some(clip.as_path()));
+        assert_eq!(Pending::Document(clip.clone()).audio_file(), None);
+        let target = staged.id;
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.apply(Action::PlayAttachmentAudio(target), &ctx);
+        assert_eq!(
+            app.player.loading_or_current(),
+            Some(attachment_audio_id(target).as_str())
+        );
+        assert!(commands.try_recv().is_err(), "preview sends nothing");
+
+        app.send_pending(
+            app.account().id.clone(),
+            app.open_chat.clone().unwrap(),
+            String::new(),
+            Vec::new(),
+        );
+        app.tick_audio(&ctx);
+        assert_eq!(app.player.loading_or_current(), None);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command, Command::SendFiles { paths, documents: false, .. } if paths.as_slice() == std::slice::from_ref(&clip)
+            ))
+        );
+    }
+
+    #[test]
     fn a_uri_list_line_ending_does_not_hide_the_file() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("fixture.zip");
@@ -20307,6 +20402,61 @@ mod tests {
         assert!(app.search_hits.is_empty());
         // The chat itself stays open.
         assert_eq!(app.open_chat.as_deref(), Some(chat));
+    }
+
+    #[test]
+    fn deferred_reads_keep_viewed_chats_unread_until_explicit_mark_read() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.window_focused = true;
+        app.window_hidden = false;
+        app.account_mut().settings.defer_read_receipts = true;
+        for chat in ["peer@s.whatsapp.net", "123@g.us"] {
+            let mut row = Chat::new(chat.into(), "Chat".into());
+            row.unread = 1;
+            app.handle_chat_updated(row.clone(), true);
+            app.open_chat(chat.into());
+            row.unread = 2;
+            app.handle_chat_updated(row, true);
+            assert_eq!(app.chat(chat).unwrap().unread, 2);
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|command| matches!(command, Command::MarkRead { .. }))
+            );
+            app.apply(Action::MarkRead(chat.into()), &ctx);
+            assert_eq!(app.chat(chat).unwrap().unread, 0);
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok()).any(
+                    |command| matches!(command, Command::MarkRead { chat: id, receipts: true } if id == chat)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn manual_receipt_overrides_the_local_preference_only_for_that_chat() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "123@g.us";
+        let mut row = Chat::new(chat.into(), "Group".into());
+        row.unread = 2;
+        app.chats = vec![row];
+        app.account_mut().settings.send_read_receipts = false;
+
+        app.apply(
+            Action::SendReadReceipts(chat.into()),
+            &egui::Context::default(),
+        );
+
+        assert!(!app.account().settings.send_read_receipts);
+        assert_eq!(app.chat(chat).unwrap().unread, 0);
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            Command::MarkRead { chat: id, receipts: true } if id == chat
+        ));
     }
 
     #[test]
