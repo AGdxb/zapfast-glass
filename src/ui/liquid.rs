@@ -841,7 +841,7 @@ mod tests {
         let palette = crate::theme::Palette::messages();
         let draw = || {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::Area::new(egui::Id::new("menu"))
+                egui::Area::new(egui::Id::unique("menu"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(egui::pos2(30.0, 30.0))
                     .show(ui.ctx(), |ui| {
