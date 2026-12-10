@@ -91,6 +91,8 @@ mod tests {
             current_version: "0.0.1",
             ..CONFIG
         };
+        // As `updater` does: the client has no way to speak HTTPS before this.
+        crate::proxy::https_ready();
         // GitHub answers few questions an hour from an address many share,
         // as a workflow's machine does; with the workflow's token it answers.
         let mut builder = reqwest::blocking::Client::builder();
