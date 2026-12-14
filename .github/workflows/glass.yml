@@ -11,8 +11,9 @@ name: Glass build
 #      tests, builds and signs it (glass/build.sh), pushes the merge, and
 #      publishes the release.
 #
-# When ZapFast and this build have changed the same lines, nothing is
-# published: it opens an issue that names the files, and stops.
+# When ZapFast and this build have changed the same lines, that release is
+# not taken in: the run opens an issue that names the files and fails, once.
+# While the issue stays open, later runs pass with a warning.
 #
 # Started by hand with "Rehearse" ticked, it goes through all of it, pushes
 # and publishes nothing, and leaves what it built as an artifact of the run.
@@ -89,8 +90,11 @@ jobs:
               echo "To merge it by hand, see glass/MAINTAINING.md."
             } > issue.md
             gh issue create --title "$title" --body-file issue.md
+            # Fails once, so the release is noticed; the open issue stands
+            # for it from then on, and later runs say so without failing.
+            exit 1
           fi
-          exit 1
+          echo "::warning::$title: still waiting to be merged by hand (issue #$open)."
 
       - name: See whether this version is published
         id: plan

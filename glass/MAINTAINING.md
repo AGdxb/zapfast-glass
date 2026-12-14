@@ -46,7 +46,7 @@ To try it on this Mac first: `glass/install.sh`. The app it replaces is kept at 
 
 ## When a ZapFast release does not merge
 
-The workflow fails, publishes nothing, and opens an issue that names the files where ZapFast and this build changed the same lines. To merge by hand:
+The workflow publishes nothing, opens an issue that names the files where ZapFast and this build changed the same lines, and fails once, which sends one email. While that issue is open its later runs pass with a warning, so close the issue only after the merge is pushed. To merge by hand:
 
 ```sh
 git pull
