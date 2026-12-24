@@ -3764,6 +3764,19 @@ pub enum Action {
     /// Custom: your own bubbles' colour in the Messages style; `None` is
     /// WhatsApp's green.
     SetBubbleColor(Option<[u8; 3]>),
+    /// Custom: opens a chat's "Wrapped".
+    OpenWrapped(ChatId),
+    /// Custom: saves the last card of a "Wrapped" where the reader says.
+    SaveWrapped {
+        image: std::sync::Arc<egui::ColorImage>,
+        name: String,
+    },
+    /// Custom: closes "Wrapped" and puts its last card into the chat's
+    /// message box, to be sent or not.
+    StageWrapped {
+        chat: ChatId,
+        image: std::sync::Arc<egui::ColorImage>,
+    },
     /// Custom: turns a downloaded voice message or audio file into text.
     /// `download` agrees to fetch the speech model if it is missing.
     Transcribe {

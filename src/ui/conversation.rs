@@ -973,6 +973,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 app.actions
                                     .push(Action::SetArchived(chat.id.clone(), !chat.archived));
                             }
+                            // Custom: the chat's year as a show.
+                            if super::menu::item_enabled(
+                                ui,
+                                Some(Icon::Sparkles),
+                                "Wrapped",
+                                !chat.locked,
+                            ) {
+                                app.actions.push(Action::OpenWrapped(chat.id.clone()));
+                            }
                             if super::menu::item_enabled(
                                 ui,
                                 Some(Icon::Download),

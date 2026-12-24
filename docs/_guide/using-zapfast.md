@@ -637,6 +637,31 @@ by a second, short-lived ZapFast process that takes a few hundred megabytes of
 memory and gives them back when it is done, so it also suits a computer with
 8 GB. Texts are kept until ZapFast quits, and never written to disk.
 
+## Wrapped
+
+**Wrapped**, in a chat's ⋯ menu and in the menu of its row in the chat list,
+turns the chat's year into a show that fills the window: how much was said and
+when, the records, who wrote the most, what everybody is like, who talks to
+whom, the words and emoji of the year, awards, and any two people against each
+other. A chat of two leaves out what needs a group.
+
+It plays by itself. A click or the right arrow goes on, a click on the left or
+the left arrow goes back, **Space** holds a scene, and **Escape** leaves.
+People and awards open with a click. The last scene is a card with the main
+numbers: **Send to the chat** puts it into the message box, where you decide
+whether it goes, and it can be copied or saved as a picture.
+
+It covers this year, or in January the year before, and offers everything
+there is when the chat is older. Only messages saved on this computer count, so
+a chat whose older history was never fetched tells a shorter story. The numbers
+are worked out on this computer each time, from the encrypted archive; nothing
+is sent anywhere or written to disk. Forwarded messages do not count as their
+sender's words, and pasted code is nobody's favourite word. Locked chats have
+no Wrapped, and a chat needs at least 50 messages.
+
+With reduced motion switched on in the system, everything is in its place at
+once and nothing moves on by itself.
+
 ## Calls
 
 The phone and camera buttons in a one-to-one chat's header start a voice or a

@@ -52,6 +52,7 @@ mod device_store;
 mod disappearing;
 mod download_folders;
 mod early_events;
+mod wrapped;
 use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
@@ -1485,6 +1486,7 @@ pub async fn run(
         poll_sending: HashSet::new(),
         prefetch: prefetch::State::default(),
         chat_export: chat_export::State::default(),
+        wrapping: wrapped::State::default(),
         older_serial: 0,
         late_older: VecDeque::new(),
         older_ids_match: false,
@@ -1997,6 +1999,8 @@ struct Worker {
     /// Serial background phone-history prefetch.
     prefetch: prefetch::State,
     chat_export: chat_export::State,
+    /// Custom: the chat being counted for its "Wrapped".
+    wrapping: wrapped::State,
     /// Numbers phone-history requests, so a send result or a late answer is
     /// matched to the request it belongs to rather than to whichever request
     /// the chat has now.
@@ -8605,6 +8609,8 @@ impl Worker {
                 include_media,
             } => self.begin_chat_export(request, chat, include_media).await,
             Command::CancelChatExport => self.stop_chat_export().await,
+            Command::WrapChat { request, chat } => self.wrap_chat(request, chat),
+            Command::SaveWrapped { image, name } => self.save_wrapped(image, name),
             Command::ChatExportTarget {
                 request,
                 include_media,
@@ -23724,6 +23730,7 @@ mod receipt_tests {
             poll_sending: HashSet::new(),
             prefetch: prefetch::State::default(),
             chat_export: chat_export::State::default(),
+            wrapping: wrapped::State::default(),
             older_serial: 0,
             late_older: VecDeque::new(),
             older_ids_match: false,

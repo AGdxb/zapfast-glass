@@ -38,6 +38,7 @@ pub mod updates;
 mod viewfinder;
 mod voice_bar;
 pub mod widgets;
+pub mod wrapped;
 
 use egui::{Align2, CornerRadius, Frame, Margin, Stroke, vec2};
 
@@ -62,6 +63,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         focus_ring(app, ctx);
         announce(app, ctx);
         liquid::under_surfaces(ctx, &app.palette);
+        window_chrome(app, ui);
+        return;
+    }
+    // Custom: "Wrapped" has the whole window to itself, and every key; only a
+    // call comes in over it.
+    if app.wrapped.is_some() && app.is_linked() {
+        if app.call.is_none() || app.call_surface_hidden {
+            wrapped::show(app, ui);
+        }
+        call::show(app, ctx);
+        toasts(app, ctx);
+        announce(app, ctx);
         window_chrome(app, ui);
         return;
     }

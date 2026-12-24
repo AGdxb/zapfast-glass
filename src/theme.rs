@@ -945,9 +945,33 @@ fn install_fonts(ctx: &egui::Context) {
         .primary(primary)
         .definitions();
     add_tabular(&mut fonts);
+    add_wrapped(&mut fonts);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
     crate::markup::fonts_changed(ctx);
+}
+
+/// Custom: the heavy face "Wrapped" is set in: Gabarito Black, with the bold
+/// interface family behind it for the scripts it lacks.
+pub fn wrapped(size: f32) -> egui::FontId {
+    egui::FontId::new(size, wrapped_family())
+}
+
+fn wrapped_family() -> egui::FontFamily {
+    egui::FontFamily::Name("zapfast-wrapped".into())
+}
+
+fn add_wrapped(fonts: &mut egui::FontDefinitions) {
+    let name = "zapfast-wrapped".to_owned();
+    let data = egui::FontData::from_static(include_bytes!("../assets/fonts/Gabarito-Black.ttf"));
+    fonts
+        .font_data
+        .insert(name.clone(), std::sync::Arc::new(data));
+    let mut family = vec![name];
+    if let Some(behind) = fonts.families.get(&fastframe_fonts::Weight::Bold.family()) {
+        family.extend(behind.iter().cloned());
+    }
+    fonts.families.insert(wrapped_family(), family);
 }
 
 /// Registers Inter at each weight as the [`tabular`] families, each falling
@@ -1107,6 +1131,7 @@ fastframe_icons::icons! {
         Smartphone => lucide "smartphone",
         Smile => "smile",
         SquarePen => lucide "square-pen",
+        Sparkles => "sparkles",
         Star => "star",
         StarFill => "star-fill",
         StarOff => "star-off",

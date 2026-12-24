@@ -2,6 +2,7 @@
 
 pub mod stock;
 pub mod tour;
+pub mod wrapped;
 
 #[cfg(test)]
 mod focus_trace;
@@ -4452,6 +4453,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.speech.download_fixture(model, 34);
                 }
             }
+            flag if flag.starts_with("wrapped") => wrapped::open(app, flag),
             "recording" => app.recording = Some(crate::audio::Recorder::rehearsal()),
             // Shows the native image preview over the demo chat.
             "preview" => {
@@ -11062,6 +11064,8 @@ mod tests {
             "speech-download",
             "speech-failed",
             "speech-hindi",
+            "wrapped",
+            "wrapped-15",
             "recording",
             "preview",
             "gifs",

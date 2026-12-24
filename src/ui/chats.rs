@@ -2653,6 +2653,12 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
                 .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
         }
     }
+    // Custom: the chat's year as a show.
+    if !chat.is_channel()
+        && super::menu::item_enabled(ui, Some(Icon::Sparkles), "Wrapped", !chat.locked)
+    {
+        app.actions.push(Action::OpenWrapped(chat.id.clone()));
+    }
     let archive_label = if chat.archived {
         crate::i18n::gettext(locale, "Unarchive")
     } else {

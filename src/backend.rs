@@ -268,6 +268,17 @@ pub enum Command {
         include_media: bool,
     },
     CancelChatExport,
+    /// Custom: asks where to, and saves the last card of a "Wrapped" as a PNG.
+    SaveWrapped {
+        image: std::sync::Arc<egui::ColorImage>,
+        name: String,
+    },
+    /// Custom: counts a chat for its "Wrapped"; a newer request ends an
+    /// older one.
+    WrapChat {
+        request: u64,
+        chat: ChatId,
+    },
     ChatExportTarget {
         request: u64,
         include_media: bool,
@@ -1491,6 +1502,12 @@ pub enum Event {
     HistoryUnavailable {
         chat: ChatId,
         error: String,
+    },
+    /// Custom: a chat counted for its "Wrapped": nothing when it is too short
+    /// to tell anything, or why it could not be.
+    Wrapped {
+        request: u64,
+        result: Result<Option<std::sync::Arc<crate::wrapped::Wrapped>>, String>,
     },
     MessageUpdated(Box<Message>),
     ChatExportProgress {

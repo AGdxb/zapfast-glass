@@ -399,6 +399,12 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
+## Gabarito
+
+`assets/fonts/Gabarito-Black.ttf`, the heavy typeface of Wrapped, is Gabarito
+by the Gabarito Project Authors (<https://github.com/naipefoundry/gabarito>),
+under the SIL Open Font License 1.1: see `assets/fonts/Gabarito-LICENSE.txt`.
+
 ## Speech engine
 
 The macOS app carries transcribe.cpp (<https://github.com/handy-computer/transcribe.cpp>),

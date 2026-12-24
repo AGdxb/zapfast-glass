@@ -1,0 +1,396 @@
+//! Custom: a made-up group's year for "Wrapped", the same every time.
+
+use std::sync::Arc;
+
+use crate::app::App;
+use crate::ui::wrapped::View;
+use crate::wrapped::{Entry, Kind, ME, wrap};
+
+const ADA: &str = "393331234567@s.whatsapp.net";
+const GRACE: &str = "441632960123@s.whatsapp.net";
+const KATHERINE: &str = "4915112345678@s.whatsapp.net";
+const MARGARET: &str = "14155550199@s.whatsapp.net";
+const JONAS: &str = "491701111111@s.whatsapp.net";
+
+/// How often each of them writes, and what they cannot stop saying.
+const PEOPLE: [(&str, u32, &str); 6] = [
+    (ADA, 30, "engine"),
+    (ME, 26, "bruh"),
+    (GRACE, 20, "nanosecond"),
+    (KATHERINE, 14, "trajectory"),
+    (MARGARET, 9, "priority"),
+    (JONAS, 1, "hm"),
+];
+
+const LINES: [&str; 22] = [
+    "bro what",
+    "are you coming or not?",
+    "no way 😭😭",
+    "that is the funniest thing I have seen all week",
+    "homework",
+    "wait who finished the physics homework",
+    "lunch?",
+    "pizza pizza pizza",
+    "I'm outside",
+    "haha",
+    "lmaooo",
+    "send the photo",
+    "sorry, fell asleep",
+    "NO WAY",
+    "game tonight? 🎮",
+    "💀",
+    "ok but hear me out, we rent a boat and just go for it this summer",
+    "exam tomorrow and I know nothing 😭",
+    "good morning ☀️",
+    "https://www.youtube.com/watch?v=x",
+    "bro that boat was a mistake 😂",
+    "pizza later",
+];
+
+/// A generator that gives the same numbers every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % sides
+    }
+}
+
+pub fn entries(now: i64) -> Vec<Entry> {
+    let mut dice = Dice(42);
+    let mut all: Vec<Entry> = Vec::new();
+    let days = 110;
+    let today = now - now.rem_euclid(86_400);
+    for day in 0..days {
+        // A quiet stretch in October, and more talk towards the end.
+        if (28..32).contains(&day) {
+            continue;
+        }
+        let talks = 2 + dice.roll(4) + day / 28;
+        for _ in 0..talks {
+            let hour =
+                [8, 12, 13, 16, 17, 18, 19, 20, 20, 21, 21, 21, 22, 23, 1][dice.roll(15) as usize];
+            let mut at =
+                today - (days - day) as i64 * 86_400 + hour * 3_600 + dice.roll(3_000) as i64;
+            let length = if day == 65 { 160 } else { 8 + dice.roll(40) };
+            let mut who = 0;
+            for _ in 0..length {
+                if dice.roll(100) < 62 {
+                    let mut pick = dice.roll(100) as u32;
+                    who = PEOPLE
+                        .iter()
+                        .position(|(_, share, _)| {
+                            let here = pick < *share;
+                            pick = pick.saturating_sub(*share);
+                            here
+                        })
+                        .unwrap_or(0);
+                }
+                at += 1 + dice.roll(if day == 65 { 4 } else { 40 }) as i64;
+                let (id, _, word) = PEOPLE[who];
+                let kind = match dice.roll(100) {
+                    0..=4 => Kind::Sticker,
+                    5..=7 => Kind::Photo,
+                    8 if who == 2 => Kind::Voice {
+                        seconds: 20 + dice.roll(120) as u32,
+                    },
+                    9 => Kind::Deleted,
+                    10 => Kind::Gif,
+                    _ => Kind::Text,
+                };
+                let text = match (kind, dice.roll(12)) {
+                    (Kind::Text, 0) => word.to_owned(),
+                    (Kind::Text, _) => LINES[dice.roll(LINES.len() as u64) as usize].to_owned(),
+                    _ => String::new(),
+                };
+                let mut reactions = Vec::new();
+                for (id, _, _) in PEOPLE {
+                    if dice.roll(40) == 0 {
+                        let emoji = ["😂", "❤️", "💀", "👍"][dice.roll(4) as usize];
+                        reactions.push((id.to_owned(), emoji.to_owned()));
+                    }
+                }
+                all.push(Entry {
+                    at,
+                    who: id.to_owned(),
+                    kind,
+                    text,
+                    answers: None,
+                    mentions: Vec::new(),
+                    reactions,
+                });
+            }
+        }
+        if day % 9 == 0 {
+            all.push(Entry {
+                at: today - (days - day) as i64 * 86_400 + 75_000,
+                who: ADA.to_owned(),
+                kind: Kind::Call {
+                    seconds: 1_500 + dice.roll(4_000),
+                },
+                text: String::new(),
+                answers: None,
+                mentions: Vec::new(),
+                reactions: Vec::new(),
+            });
+        }
+    }
+    all.sort_by_key(|entry| entry.at);
+    all
+}
+
+/// Opens the show over the sample group, at a scene: `wrapped`, `wrapped-3`,
+/// `wrapped-3-open` for what a click there opens, `wrapped-direct` for a chat
+/// of two.
+pub fn open(app: &mut App, flag: &str) {
+    let mut parts = flag.split('-').skip(1);
+    let now = crate::util::now();
+    let mut entries = entries(now);
+    let mut next = parts.next();
+    let chat = if next == Some("direct") {
+        next = parts.next();
+        entries.retain(|entry| entry.who == ADA || entry.who == ME);
+        ADA
+    } else {
+        "120363012345678901@g.us"
+    };
+    let mut view = View::new(chat.to_owned(), 1);
+    let wrapped = wrap(&entries, &jiff::tz::TimeZone::system(), now);
+    view.counted(1, Ok(wrapped.map(Arc::new)));
+    if let Some(slide) = next.and_then(|slide| slide.parse().ok()) {
+        view.jump(slide, true);
+        if parts.next().is_some() {
+            view.open_first();
+        }
+    }
+    app.wrapped = Some(view);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
+
+    /// Plays the show in a window of its own time: `at` is the frame clock.
+    struct Seat {
+        app: App,
+        ctx: egui::Context,
+        size: Vec2,
+        at: f64,
+    }
+
+    impl Seat {
+        fn new(flag: &str, size: Vec2) -> Self {
+            let mut app = crate::demo::tests::app();
+            crate::demo::apply_flags(&mut app, Some(&format!("messages,{flag}")));
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            Self {
+                app,
+                ctx,
+                size,
+                at: 0.0,
+            }
+        }
+
+        /// One frame, `later` seconds after the last. Returns what a screen
+        /// reader finds in it.
+        fn frame(&mut self, later: f64, events: Vec<Event>) -> Vec<(String, Pos2)> {
+            self.at += later;
+            let mut output = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                    time: Some(self.at),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    self.app.background_frame(&ctx);
+                    self.app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let scale = f64::from(self.ctx.pixels_per_point());
+            output
+                .platform_output
+                .accesskit_update
+                .map(|tree| {
+                    tree.nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            let bounds = node.bounds()?;
+                            let middle = pos2(
+                                ((bounds.x0 + bounds.x1) / 2.0 / scale) as f32,
+                                ((bounds.y0 + bounds.y1) / 2.0 / scale) as f32,
+                            );
+                            Some((node.label()?.to_owned(), middle))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+
+        fn click(&mut self, at: Pos2) {
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(0.02, vec![Event::PointerMoved(at)]);
+            self.frame(0.02, vec![button(true)]);
+            self.frame(0.02, vec![button(false)]);
+            self.frame(0.02, Vec::new());
+        }
+
+        fn key(&mut self, key: Key) {
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(0.02, vec![event(true)]);
+            self.frame(0.02, vec![event(false)]);
+        }
+
+        fn slide(&self) -> Option<usize> {
+            self.app.wrapped.as_ref().map(View::slide)
+        }
+    }
+
+    #[test]
+    fn every_scene_plays_from_its_first_frame_to_its_last_in_any_window() {
+        for flag in ["wrapped", "wrapped-direct"] {
+            for size in [
+                vec2(1180.0, 780.0),
+                vec2(420.0, 640.0),
+                vec2(2200.0, 1100.0),
+            ] {
+                let mut seat = Seat::new(flag, size);
+                seat.frame(0.0, Vec::new());
+                seat.frame(1.2, Vec::new());
+                let mut last = 0;
+                for scene in 0..16 {
+                    for later in [0.0, 0.2, 0.3, 0.5, 1.0, 3.0] {
+                        seat.frame(later, Vec::new());
+                    }
+                    let slide = seat.slide().expect("still on");
+                    assert!(slide >= last, "{flag} {size}: back from {last} to {slide}");
+                    last = slide;
+                    let _ = scene;
+                    seat.key(Key::ArrowRight);
+                }
+                assert!(last >= 11, "{flag} {size}: only {last} scenes");
+                assert!(seat.app.wrapped.is_some(), "the last scene stays");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_goes_on_or_back_and_escape_leaves() {
+        let mut seat = Seat::new("wrapped", vec2(1180.0, 780.0));
+        seat.frame(0.0, Vec::new());
+        // Nothing to skip while the messages are read.
+        seat.click(pos2(900.0, 600.0));
+        assert_eq!(seat.slide(), Some(0));
+        seat.frame(1.2, Vec::new());
+        seat.frame(3.0, Vec::new());
+        let nodes = seat.frame(0.1, Vec::new());
+        let start = nodes
+            .iter()
+            .find(|(label, _)| label == "Let’s go")
+            .expect("a start button")
+            .1;
+        seat.click(start);
+        assert_eq!(seat.slide(), Some(1));
+        seat.click(pos2(900.0, 500.0));
+        assert_eq!(seat.slide(), Some(2));
+        seat.click(pos2(80.0, 500.0));
+        assert_eq!(seat.slide(), Some(1));
+        seat.key(Key::ArrowRight);
+        seat.key(Key::ArrowLeft);
+        assert_eq!(seat.slide(), Some(1));
+        seat.key(Key::Escape);
+        assert_eq!(seat.slide(), None);
+    }
+
+    #[test]
+    fn scenes_come_on_by_themselves_unless_held() {
+        let mut seat = Seat::new("wrapped", vec2(1180.0, 780.0));
+        seat.frame(0.0, Vec::new());
+        seat.frame(1.2, Vec::new());
+        seat.key(Key::ArrowRight);
+        assert_eq!(seat.slide(), Some(1));
+        for _ in 0..70 {
+            seat.frame(0.1, Vec::new());
+        }
+        assert_eq!(seat.slide(), Some(1), "it lasts eight seconds");
+        for _ in 0..20 {
+            seat.frame(0.1, Vec::new());
+        }
+        assert_eq!(seat.slide(), Some(2));
+        seat.key(Key::Space);
+        for _ in 0..150 {
+            seat.frame(0.1, Vec::new());
+        }
+        assert_eq!(seat.slide(), Some(2), "held");
+    }
+
+    #[test]
+    fn a_persons_file_opens_and_closes_without_moving_on() {
+        let mut seat = Seat::new("wrapped-7", vec2(1180.0, 780.0));
+        seat.frame(0.0, Vec::new());
+        seat.frame(1.2, Vec::new());
+        seat.frame(3.0, Vec::new());
+        let nodes = seat.frame(0.1, Vec::new());
+        let grace = nodes
+            .iter()
+            .find(|(label, _)| label == "Grace")
+            .expect("Grace's card")
+            .1;
+        seat.click(grace);
+        assert!(seat.app.wrapped.as_ref().unwrap().is_open());
+        seat.frame(1.0, Vec::new());
+        seat.key(Key::Escape);
+        assert!(!seat.app.wrapped.as_ref().unwrap().is_open());
+        seat.click(grace);
+        seat.frame(1.0, Vec::new());
+        seat.click(pos2(20.0, 700.0));
+        assert!(!seat.app.wrapped.as_ref().unwrap().is_open());
+        assert_eq!(seat.slide(), Some(7), "closing a file is no step back");
+    }
+
+    #[test]
+    fn the_card_lands_in_the_chats_message_box() {
+        let mut seat = Seat::new("wrapped", vec2(1180.0, 780.0));
+        let chat = "120363012345678901@g.us".to_owned();
+        let image = egui::ColorImage::filled([9, 16], egui::Color32::RED);
+        seat.app.actions.push(crate::model::Action::StageWrapped {
+            chat: chat.clone(),
+            image: Arc::new(image),
+        });
+        seat.frame(0.1, Vec::new());
+        assert!(seat.app.wrapped.is_none());
+        assert_eq!(seat.app.open_chat.as_ref(), Some(&chat));
+        assert!(matches!(
+            seat.app.pending.as_slice(),
+            [crate::app::Staged {
+                item: crate::app::Pending::Picture {
+                    width: 9,
+                    height: 16,
+                    ..
+                },
+                ..
+            }]
+        ));
+    }
+}

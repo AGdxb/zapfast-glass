@@ -718,6 +718,9 @@ pub struct App {
     pub player: Player,
     /// In-chat video player.
     pub video: crate::video::Player,
+    /// Custom: the "Wrapped" that is on, and the number of the last asked for.
+    pub wrapped: Option<crate::ui::wrapped::View>,
+    wrapped_sequence: u64,
     /// Custom: voice messages as text.
     pub speech: crate::transcription::Speech,
     /// Chat of the loaded video; leaving it stops the video.
@@ -1832,6 +1835,8 @@ impl App {
             composer_tools_open: false,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
+            wrapped: None,
+            wrapped_sequence: 0,
             speech: crate::transcription::Speech::new(speech_folder),
             video_chat: None,
             video_status: None,
@@ -4936,6 +4941,11 @@ impl App {
                 self.poll_voting.remove(&(chat, message));
                 if let Some(error) = error {
                     self.toast_error(crate::blocking::localize_error(self.locale, error));
+                }
+            }
+            Event::Wrapped { request, result } => {
+                if let Some(view) = &mut self.wrapped {
+                    view.counted(request, result);
                 }
             }
             Event::ChatExportProgress { request, counts } => {
@@ -11019,6 +11029,37 @@ impl App {
                 // The palette follows at the next frame's theme pass.
                 self.settings.bubble_color = color;
                 self.mark_settings_dirty();
+            }
+            Action::OpenWrapped(chat) => {
+                if self.chat(&chat).is_some_and(|chat| !chat.locked) {
+                    self.wrapped_sequence += 1;
+                    let request = self.wrapped_sequence;
+                    self.player.stop();
+                    self.wrapped = Some(crate::ui::wrapped::View::new(chat.clone(), request));
+                    self.backend.send(Command::WrapChat { request, chat });
+                }
+            }
+            Action::SaveWrapped { image, name } => {
+                self.backend.send(Command::SaveWrapped { image, name });
+            }
+            Action::StageWrapped { chat, image } => {
+                self.wrapped = None;
+                if self.open_chat.as_ref() != Some(&chat) {
+                    self.open_chat(chat);
+                }
+                let [width, height] = image.resolution();
+                self.stage_clipboard(
+                    ctx,
+                    ClipboardPaste::Image {
+                        width,
+                        height,
+                        rgba: image
+                            .pixels()
+                            .iter()
+                            .flat_map(|pixel| pixel.to_srgba_unmultiplied())
+                            .collect(),
+                    },
+                );
             }
             Action::Transcribe { audio, download } => {
                 if let Some(model) = self.settings.speech_model {
