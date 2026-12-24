@@ -1364,9 +1364,12 @@ pub async fn run(
             && archive
                 .set_meta(wasa_recovery::WASA_ROOTS_RECOVERED, "complete")
                 .is_ok());
+    let read_policy = crate::settings::AccountSettings::load(&dirs.settings_file());
     let mut worker = Worker {
         cache_drops_after_commit: Default::default(),
         locale,
+        defer_read_receipts: read_policy.defer_read_receipts,
+        send_read_receipts: read_policy.send_read_receipts,
         privacy_ready: privacy_confirmed,
         privacy_confirmed,
         privacy_snapshot,
@@ -1934,6 +1937,8 @@ struct Worker {
     /// dialog titles and failure texts. The interface's, sent at start and
     /// whenever the setting changes.
     locale: crate::i18n::Locale,
+    defer_read_receipts: bool,
+    send_read_receipts: bool,
     /// Private content may reach the UI.
     privacy_ready: bool,
     /// Phone lock state is known to be mirrored in the archive.
@@ -7070,9 +7075,14 @@ impl Worker {
                 message.status,
                 Delivery::Sent | Delivery::Delivered | Delivery::Read | Delivery::Played
             )
+            && (!self.defer_read_receipts
+                || !matches!(
+                    existing.as_ref().map(|message| message.status),
+                    Some(Delivery::Pending | Delivery::Failed)
+                ))
         {
-            // A reply sent from the phone/another companion reads the preceding
-            // conversation there. Replayed replies cannot clear newer arrivals.
+            // A reply sent elsewhere reads the preceding conversation there.
+            // For a local send, let its completion release the receipts.
             let _ = self.archive.mark_read_to(&chat, &message.id);
         }
         let mut stored = self
@@ -8532,6 +8542,10 @@ impl Worker {
                     }
                 });
             }
+            Command::ReadPolicy { defer, receipts } => {
+                self.defer_read_receipts = defer;
+                self.send_read_receipts = receipts;
+            }
             Command::MarkRead { chat, receipts } => self.mark_read(chat, receipts),
             Command::MarkUnread(chat) => match self.archive.mark_unread(&chat) {
                 Ok(marked) => {
@@ -9632,7 +9646,7 @@ impl Worker {
                 receipts,
             } => {
                 self.store_played(&chat, &message);
-                if receipts {
+                if receipts && !self.defer_read_receipts {
                     self.mark_played(chat, message, sender);
                 }
             }
@@ -10373,6 +10387,9 @@ impl Worker {
                 let _ = self
                     .archive
                     .set_status(&chat, &id, status, crate::util::now());
+                if error.is_none() {
+                    self.mark_read_after_reply(&chat, &id);
+                }
                 self.emit_message(&chat, &id);
                 self.emit_chat(&chat);
                 self.advance_serial_forward(&id);
@@ -11592,6 +11609,33 @@ impl Worker {
         let _ = self.archive.queue_read_sync(&chat);
         self.pump_read_sync();
         self.send_read_receipts(chat, ids, receipts);
+    }
+
+    fn mark_read_after_reply(&mut self, chat: &str, reply: &str) {
+        if !self.defer_read_receipts {
+            return;
+        }
+        let Ok(Some(row)) = self.archive.chat(chat) else {
+            return;
+        };
+        if (row.unread == 0 && !row.marked_unread)
+            || !matches!(self.archive.message(chat, reply), Ok(Some(message)) if message.from_me)
+        {
+            return;
+        }
+        let ids = self
+            .archive
+            .unread_incoming_before_reply(chat, row.unread, reply)
+            .unwrap_or_default();
+        if self.archive.mark_read_to(chat, reply).is_err() {
+            return;
+        }
+        if row.marked_unread {
+            let _ = self.archive.set_marked_unread(chat, false);
+        }
+        let _ = self.archive.queue_read_sync(chat);
+        self.pump_read_sync();
+        self.send_read_receipts(chat.to_owned(), ids, self.send_read_receipts);
     }
 
     fn pump_read_sync(&mut self) {
@@ -15733,7 +15777,7 @@ async fn prepare_voice(
 /// or `None` when phones cannot play it inline (WAV, FLAC, AIFF, WMA and the
 /// like), so it goes as a document and arrives as the original file (#162).
 /// WhatsApp's audio messages are MP3, AAC, M4A, AMR and OGG.
-fn whatsapp_audio_mime(mime: &str) -> Option<&'static str> {
+pub(crate) fn whatsapp_audio_mime(mime: &str) -> Option<&'static str> {
     match mime {
         "audio/mpeg" | "audio/mp3" => Some("audio/mpeg"),
         "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("audio/mp4"),
@@ -23652,6 +23696,8 @@ mod receipt_tests {
             downloads: HashSet::new(),
             status_downloads: HashSet::new(),
             read_sync: ReadSync::default(),
+            defer_read_receipts: false,
+            send_read_receipts: true,
             favorite_chats: Default::default(),
             poll_decrypting: 0,
             poll_history: Default::default(),
@@ -27254,6 +27300,59 @@ mod receipt_tests {
         assert_eq!(
             worker.archive.chat(PEER).unwrap().unwrap().muted_until,
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn deferred_reads_wait_for_a_successful_reply_and_leave_newer_messages_unread() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        worker
+            .handle_command(Command::ReadPolicy {
+                defer: true,
+                receipts: true,
+            })
+            .await;
+        worker.store_message(incoming("before", 100), None, None);
+        let mut reply = incoming("reply", 101);
+        reply.from_me = true;
+        reply.status = Delivery::Pending;
+        worker.store_message(reply, None, None);
+        worker.store_message(incoming("after", 101), None, None);
+
+        assert_eq!(unread(&worker), 2);
+        assert!(worker.archive.pending_reads().unwrap().is_empty());
+        worker
+            .handle_command(Command::Sent {
+                chat: PEER.into(),
+                id: "reply".into(),
+                error: Some("offline".into()),
+            })
+            .await;
+        assert_eq!(unread(&worker), 2);
+        assert!(worker.archive.pending_reads().unwrap().is_empty());
+
+        let covered = worker
+            .archive
+            .unread_incoming_before_reply(PEER, 2, "reply")
+            .unwrap();
+        assert_eq!(
+            covered
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["before"]
+        );
+        worker
+            .handle_command(Command::Sent {
+                chat: PEER.into(),
+                id: "reply".into(),
+                error: None,
+            })
+            .await;
+        assert_eq!(unread(&worker), 1);
+        assert_eq!(
+            worker.archive.pending_reads().unwrap(),
+            vec![(PEER.into(), 101)]
         );
     }
 
