@@ -469,7 +469,8 @@ pub struct Settings {
     pub auto_download: bool,
     /// Show the default doodle wallpaper behind conversations.
     pub show_wallpaper: bool,
-    /// Use Liquid Glass on the reply preview above the composer.
+    /// Custom: Liquid Glass on the reply preview above the composer, as on
+    /// the other strips there, in the Messages style. Off, it is solid.
     pub glass_reply_preview: bool,
     /// Custom: the colour of your own bubbles in the Messages style, and of
     /// the accent that goes with them, as red, green and blue. `None` is
@@ -705,7 +706,7 @@ impl Default for Settings {
             send_typing: true,
             auto_download: true,
             show_wallpaper: true,
-            glass_reply_preview: false,
+            glass_reply_preview: true,
             bubble_color: None,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,

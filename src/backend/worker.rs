@@ -9646,7 +9646,11 @@ impl Worker {
                 receipts,
             } => {
                 self.store_played(&chat, &message);
-                if receipts && !self.defer_read_receipts {
+                if self.holds_plays(&chat) {
+                    if let Err(error) = self.archive.hold_play(&message) {
+                        log::warn!("could not keep a deferred played receipt: {error}");
+                    }
+                } else if receipts {
                     self.mark_played(chat, message, sender);
                 }
             }
@@ -11590,17 +11594,43 @@ impl Worker {
     }
 
     fn mark_read(&mut self, chat: ChatId, receipts: bool) {
+        self.mark_read_to(chat, None, receipts);
+    }
+
+    /// Custom: a reply WhatsApp accepted releases the reads an account defers.
+    fn mark_read_after_reply(&mut self, chat: &str, reply: &str) {
+        if self.defer_read_receipts
+            && matches!(self.archive.message(chat, reply), Ok(Some(message)) if message.from_me)
+        {
+            self.mark_read_to(chat.to_owned(), Some(reply), self.send_read_receipts);
+        }
+    }
+
+    /// Reads a chat: all of it, or (custom) only what came before `reply`, as
+    /// a newer message can arrive while the reply is on its way.
+    fn mark_read_to(&mut self, chat: ChatId, reply: Option<&str>, receipts: bool) {
         let Ok(Some(row)) = self.archive.chat(&chat) else {
             return;
         };
         // Collect before advancing the archive's read position, even with read
         // receipts off: our own devices may still be told (see `receipt_goes`).
-        let ids = self
-            .archive
-            .unread_incoming(&chat, row.unread)
-            .unwrap_or_default();
-        let _ = self.archive.mark_read(&chat);
+        let ids = match reply {
+            Some(reply) => self
+                .archive
+                .unread_incoming_before_reply(&chat, row.unread, reply),
+            None => self.archive.unread_incoming(&chat, row.unread),
+        }
+        .unwrap_or_default();
+        if let Some(reply) = reply {
+            let _ = self.archive.mark_read_to(&chat, reply);
+            // Also drops an unread mark still waiting for the phone: sent
+            // after this read, it would make the chat unread there again.
+            let _ = self.archive.set_marked_unread(&chat, false);
+        } else {
+            let _ = self.archive.mark_read(&chat);
+        }
         self.emit_chat(&chat);
+        self.release_plays(&chat, receipts);
         // A chat marked unread with nothing pending still tells the phone it
         // was read, which is what takes the phone's mark off.
         if row.unread == 0 && !row.marked_unread {
@@ -11611,31 +11641,21 @@ impl Worker {
         self.send_read_receipts(chat, ids, receipts);
     }
 
-    fn mark_read_after_reply(&mut self, chat: &str, reply: &str) {
-        if !self.defer_read_receipts {
-            return;
+    /// Custom: whether a voice message played in `chat` keeps its receipt back
+    /// for now: the account defers its reads and this chat's are still held.
+    fn holds_plays(&self, chat: &str) -> bool {
+        self.defer_read_receipts
+            && matches!(self.archive.chat(chat), Ok(Some(row)) if row.unread > 0 || row.marked_unread)
+    }
+
+    /// Custom: tells the senders of the voice messages played while their
+    /// chat's reads were deferred, or with receipts off forgets them.
+    fn release_plays(&mut self, chat: &str, receipts: bool) {
+        for (message, sender) in self.archive.take_held_plays(chat).unwrap_or_default() {
+            if receipts {
+                self.mark_played(chat.to_owned(), message, sender);
+            }
         }
-        let Ok(Some(row)) = self.archive.chat(chat) else {
-            return;
-        };
-        if (row.unread == 0 && !row.marked_unread)
-            || !matches!(self.archive.message(chat, reply), Ok(Some(message)) if message.from_me)
-        {
-            return;
-        }
-        let ids = self
-            .archive
-            .unread_incoming_before_reply(chat, row.unread, reply)
-            .unwrap_or_default();
-        if self.archive.mark_read_to(chat, reply).is_err() {
-            return;
-        }
-        if row.marked_unread {
-            let _ = self.archive.set_marked_unread(chat, false);
-        }
-        let _ = self.archive.queue_read_sync(chat);
-        self.pump_read_sync();
-        self.send_read_receipts(chat.to_owned(), ids, self.send_read_receipts);
     }
 
     fn pump_read_sync(&mut self) {
@@ -27527,6 +27547,111 @@ mod receipt_tests {
         worker.apply_history(chunk, true);
         assert!(marked(&worker));
         assert_eq!(unread(&worker), 0);
+    }
+
+    /// Custom: a mark made here and not yet sent goes with the read a reply
+    /// makes, or the phone would show the chat unread again.
+    #[tokio::test]
+    async fn a_deferred_read_drops_an_unread_mark_still_waiting_for_the_phone() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        worker
+            .handle_command(Command::ReadPolicy {
+                defer: true,
+                receipts: true,
+            })
+            .await;
+        worker.store_message(incoming("a", 100), None, None);
+        worker.mark_read(PEER.into(), false);
+        worker
+            .handle_command(Command::MarkUnread(PEER.into()))
+            .await;
+        assert_eq!(worker.archive.pending_unreads().unwrap().len(), 1);
+        worker.store_message(incoming("b", 200), None, None);
+        let mut reply = own_message("reply", 201);
+        reply.status = Delivery::Pending;
+        worker.store_message(reply, None, None);
+        worker
+            .handle_command(Command::Sent {
+                chat: PEER.into(),
+                id: "reply".into(),
+                error: None,
+            })
+            .await;
+        assert_eq!(unread(&worker), 0);
+        assert_eq!(worker.archive.pending_reads().unwrap().len(), 1);
+        assert!(worker.archive.pending_unreads().unwrap().is_empty());
+    }
+
+    /// Custom: the sender hears of a play once the chat is acknowledged, not
+    /// never.
+    #[tokio::test]
+    async fn a_play_waits_with_the_reads_an_account_defers() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let play = |id: &str| Command::MarkPlayed {
+            chat: PEER.into(),
+            message: id.into(),
+            sender: PEER.into(),
+            receipts: true,
+        };
+        let held = |worker: &Worker| {
+            let ids = worker.archive.take_held_plays(PEER).unwrap();
+            for (id, _) in &ids {
+                worker.archive.hold_play(id).unwrap();
+            }
+            ids
+        };
+        worker
+            .handle_command(Command::ReadPolicy {
+                defer: true,
+                receipts: true,
+            })
+            .await;
+        worker.store_message(incoming("first", 100), None, None);
+        worker.store_message(incoming("second", 101), None, None);
+        worker.handle_command(play("second")).await;
+        worker.handle_command(play("first")).await;
+        assert_eq!(
+            worker
+                .archive
+                .message(PEER, "first")
+                .unwrap()
+                .unwrap()
+                .status,
+            Delivery::Played,
+            "heard here at once"
+        );
+        assert_eq!(
+            held(&worker),
+            vec![
+                ("first".to_owned(), PEER.to_owned()),
+                ("second".to_owned(), PEER.to_owned())
+            ]
+        );
+        worker.mark_read(PEER.into(), true);
+        assert!(held(&worker).is_empty(), "released with the reads");
+
+        worker.store_message(incoming("third", 200), None, None);
+        worker.mark_read(PEER.into(), true);
+        worker.handle_command(play("third")).await;
+        assert!(
+            held(&worker).is_empty(),
+            "an acknowledged chat holds nothing back"
+        );
+
+        worker.store_message(incoming("fourth", 300), None, None);
+        worker.handle_command(play("fourth")).await;
+        assert_eq!(held(&worker).len(), 1);
+        let mut reply = own_message("reply", 301);
+        reply.status = Delivery::Pending;
+        worker.store_message(reply, None, None);
+        worker
+            .handle_command(Command::Sent {
+                chat: PEER.into(),
+                id: "reply".into(),
+                error: None,
+            })
+            .await;
+        assert!(held(&worker).is_empty(), "a reply releases it too");
     }
 
     #[test]

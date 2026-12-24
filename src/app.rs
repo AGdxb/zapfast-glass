@@ -9790,6 +9790,7 @@ impl App {
                 {
                     self.video.stop();
                     self.voice_wanted = None;
+                    self.cancel_sticker_sound();
                     self.voice_chat = None;
                     self.voice_clip_chat = None;
                     let preview = attachment_audio_id(target);
@@ -11075,6 +11076,14 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::SettingsChanged => self.mark_settings_dirty(),
+            Action::AccountSettingsChanged => {
+                let settings = &self.account().settings;
+                let policy = Command::ReadPolicy {
+                    defer: settings.defer_read_receipts,
+                    receipts: settings.send_read_receipts,
+                };
+                self.backend.send(policy);
+            }
             Action::SetAccountPrivacy { kind, choice } => {
                 // The value lives on the phone: nothing is written without a
                 // connection and a snapshot to write against.
@@ -14102,6 +14111,7 @@ fn allowed_while_locked(action: &Action) -> bool {
             | Action::ZoomBy(_)
             | Action::ResetZoom
             | Action::SettingsChanged
+            | Action::AccountSettingsChanged
             | Action::SetChatSound { .. }
             | Action::SetNotificationSound { .. }
             | Action::SetDownloadFolder(_)
@@ -23278,6 +23288,23 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn the_worker_hears_of_a_changed_receipt_switch() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.account_mut().settings.defer_read_receipts = true;
+        app.account_mut().settings.send_read_receipts = false;
+        app.apply(Action::AccountSettingsChanged, &egui::Context::default());
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            Command::ReadPolicy {
+                defer: true,
+                receipts: false
+            }
+        ));
     }
 
     #[test]

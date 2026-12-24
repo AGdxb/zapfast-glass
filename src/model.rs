@@ -3771,6 +3771,9 @@ pub enum Action {
     ReloadThemes,
     OpenThemesFolder,
     SettingsChanged,
+    /// Custom: a switch of the active account's own changed; its worker has
+    /// to know the ones about receipts.
+    AccountSettingsChanged,
     /// Writes one WhatsApp account privacy category on the phone.
     SetAccountPrivacy {
         kind: crate::privacy::PrivacyKind,

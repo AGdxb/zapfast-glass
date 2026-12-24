@@ -13,6 +13,8 @@ This is a personal, unofficial build of ZapFast by Carmine Paolino. Everything t
 - **Your colour.** Settings > Appearance > Bubble colour changes the colour of your own bubbles and the accents that go with it.
 - **Doodles on or off.** Settings > Appearance > Chat doodles.
 - **Swipe to reply.** Two fingers to the right over a message on the trackpad.
+- **Read now, tell them later.** Settings > Privacy > Defer read receipts keeps a chat unread while you look at it, until you reply, mark it as read, or press **Send read receipts** under the newest message. By [@shauryajmathur](https://github.com/shauryajmathur).
+- **Listen before you send.** An audio file you attach has a play button. Also by @shauryajmathur.
 - **Archived in one click**, at the top of the side rail with its unread count.
 - A message you send rises out of the message box; clicking the chat background leaves the message box.
 

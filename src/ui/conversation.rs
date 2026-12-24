@@ -2934,6 +2934,9 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
     strip_gap(ui);
 }
 
+/// Custom: the reply preview's strip: glass like the strips beside it, or in
+/// the Messages style solid for who prefers it. Other themes have no glass
+/// and keep ZapFast's own raised strip.
 fn reply_preview_frame<R>(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -2941,7 +2944,7 @@ fn reply_preview_frame<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let frame = strip_frame(palette);
-    if glass {
+    if glass || !palette.vibrant() {
         widgets::raised(ui, palette, frame, add)
     } else {
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
@@ -14306,17 +14309,17 @@ END:VCARD"
     }
 
     #[test]
-    fn reply_preview_is_opaque_by_default_and_can_use_glass() {
+    fn reply_preview_is_glass_by_default_and_can_be_solid() {
         let palette = Palette::messages();
         assert!(palette.vibrant());
-        assert!(!crate::settings::Settings::default().glass_reply_preview);
+        assert!(crate::settings::Settings::default().glass_reply_preview);
         let ctx = egui::Context::default();
-        let solid = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut solid = ctx.run_ui(egui::RawInput::default(), |ui| {
             reply_preview_frame(ui, &palette, false, |ui| {
                 ui.label("Replying");
             });
         });
-        let glass = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut glass = ctx.run_ui(egui::RawInput::default(), |ui| {
             reply_preview_frame(ui, &palette, true, |ui| {
                 ui.label("Replying");
             });
@@ -14330,6 +14333,8 @@ END:VCARD"
                 )
             })
         };
+        solid.textures_delta.clear();
+        glass.textures_delta.clear();
         assert!(is_solid(&solid));
         assert!(!is_solid(&glass));
     }

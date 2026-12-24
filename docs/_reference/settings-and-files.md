@@ -126,8 +126,8 @@ name or description, in the interface language or in English.
 
 **Appearance**
 
-- **Liquid Glass reply preview**: use Glass on the reply preview above the
-  composer. The preview is solid by default.
+- **Liquid Glass reply preview** (Messages theme): glass on the reply preview
+  above the message box, on by default. Off, the preview is solid.
 
 - **Theme**: dark, light, follow the system, Messages, or a local JSON
   palette from the themes folder. See [Making a theme]({{ '/themes/' | relative_url }}).
@@ -249,7 +249,8 @@ Settings opens.
 
 - **Defer read receipts**: keep chats unread while viewing them. A successful
   reply, **Mark as read**, or **Send read receipts** below the newest unread
-  message clears the unread state. The in-chat button sends receipts for that
+  message clears the unread state. The played receipt of a voice message heard
+  in the meantime waits with them. The in-chat button sends receipts for that
   chat even when the local **Send read receipts** switch is off. It respects
   WhatsApp's account-level privacy setting for direct messages.
 - **Send read receipts**: the blue ticks others see, subject to the account
