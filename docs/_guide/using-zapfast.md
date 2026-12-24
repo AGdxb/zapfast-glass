@@ -289,7 +289,9 @@ just as a held one does. Other text fields, such as search, paste only text,
 and nothing is staged while a menu, the picker, a recording, or a full-size
 video is open.
 Staged files open a review area below the chat header. The selected photo
-is shown large and fitted whole; other files show their name and size. A
+is shown large and fitted whole. Supported audio attachments have a play
+button for previewing the clip before you send it. Other files show their name
+and size. A
 picture with a side past the largest texture the graphics card takes (4096
 pixels on some) is shown scaled down to that size, as it is in the chat and in
 the viewer; the file itself is sent unchanged. Click
