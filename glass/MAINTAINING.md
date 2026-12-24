@@ -11,6 +11,7 @@ This build is ZapFast plus a set of changes of its own. In the code each of them
 | `sync-upstream.sh` | Merges the newest ZapFast release into this build. |
 | `build.sh` | Builds, bundles and signs a release into `dist/`. |
 | `disk-image.sh` | Packs the app into the disk image the updater installs. |
+| `publish.sh` | Tests, builds and publishes a release from this Mac. |
 | `install.sh` | Builds and installs on this Mac. |
 
 `Cargo.toml` always keeps ZapFast's own version, so a new release never conflicts over it. `build.sh` writes this build's version in for the length of the build and takes it out again. WhatsApp is still told ZapFast's version, as the original app tells it.
@@ -31,7 +32,9 @@ GitHub switches scheduled workflows off in a repository that has seen no activit
 
 ## Releasing a change of your own
 
-Make the change, raise the number in `glass/REV` by one, commit both, and push to `main`. The workflow builds and publishes it. Without a higher `REV` the push publishes nothing, because that version already exists.
+Make the change, raise the number in `glass/REV` by one, commit both, and run `glass/publish.sh`. It tests, builds, signs and publishes from this Mac in a few minutes, and pushes `main`.
+
+Pushing to `main` without it works too: the workflow then does the same on GitHub's machine, which takes the better part of an hour. Without a higher `REV` either publishes nothing, because that version already exists.
 
 The speech engine behind **Transcribe** is C++ built with CMake: `brew install cmake` once. GitHub's Macs have it.
 
