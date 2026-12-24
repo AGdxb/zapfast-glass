@@ -10,6 +10,7 @@ This build is ZapFast plus a set of changes of its own. In the code each of them
 | `version.sh` | Prints the version: ZapFast `0.21.3`, build `1` is `0.21.301`. |
 | `sync-upstream.sh` | Merges the newest ZapFast release into this build. |
 | `build.sh` | Builds, bundles and signs a release into `dist/`. |
+| `disk-image.sh` | Packs the app into the disk image the updater installs. |
 | `install.sh` | Builds and installs on this Mac. |
 
 `Cargo.toml` always keeps ZapFast's own version, so a new release never conflicts over it. `build.sh` writes this build's version in for the length of the build and takes it out again. WhatsApp is still told ZapFast's version, as the original app tells it.
