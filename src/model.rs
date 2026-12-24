@@ -3764,6 +3764,19 @@ pub enum Action {
     /// Custom: your own bubbles' colour in the Messages style; `None` is
     /// WhatsApp's green.
     SetBubbleColor(Option<[u8; 3]>),
+    /// Custom: turns a downloaded voice message or audio file into text.
+    /// `download` agrees to fetch the speech model if it is missing.
+    Transcribe {
+        audio: PathBuf,
+        download: bool,
+    },
+    /// Custom: takes back a request for text, or closes what it answered.
+    DismissTranscript(PathBuf),
+    /// Custom: the speech model to use; `None` takes the offer off the
+    /// voice messages.
+    SetSpeechModel(Option<crate::transcription::SpeechModel>),
+    /// Custom: deletes this app's download of a speech model.
+    DeleteSpeechModel(crate::transcription::SpeechModel),
     /// Asks for an image to use as the chat wallpaper.
     PickWallpaperImage,
     /// Goes back to the wallpaper colour and deletes the copied image.

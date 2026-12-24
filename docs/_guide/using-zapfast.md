@@ -614,6 +614,29 @@ Their next message ends the dots right away, even when WhatsApp's own "stopped t
 A voice message or audio file whose download fails says why in its player and
 retries when clicked, and the message keeps its width.
 
+### Voice messages as text
+
+**Transcribe**, beside the length of a downloaded voice message or audio file,
+writes out what is said below the player. The text can be selected like any
+message, and **Copy text** copies all of it. Nothing is played, and the sender
+is not told anything.
+
+It works on your own computer: neither the audio nor the text is sent anywhere.
+The first time, ZapFast asks before it downloads a speech model of about half a
+gigabyte; **Cancel** stops the download, and asking again carries on from there.
+After that it works offline. Two models are on offer in Settings > Chats >
+**Voice messages as text**:
+
+- **Parakeet**, for English, which it understands best.
+- **Nemotron**, for some thirty languages, among them Hindi, Arabic, French,
+  Spanish, German, Portuguese, Russian and Chinese. It tells them apart by
+  itself. English comes out better with Parakeet.
+
+Either can get words wrong, names and numbers above all. A message is worked on
+by a second, short-lived ZapFast process that takes a few hundred megabytes of
+memory and gives them back when it is done, so it also suits a computer with
+8 GB. Texts are kept until ZapFast quits, and never written to disk.
+
 ## Calls
 
 The phone and camera buttons in a one-to-one chat's header start a voice or a

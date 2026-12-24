@@ -4412,6 +4412,46 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
             }
+            // Custom: the stages of a transcript. The two sample voice
+            // messages share a clip, so each gets a path of its own.
+            "speech" | "speech-offer" | "speech-download" | "speech-failed" | "speech-hindi" => {
+                use crate::transcription::{Failure, SpeechModel, State};
+                let open = app.open_chat.clone().unwrap_or_default();
+                let model = SpeechModel::Parakeet;
+                let text = if part == "speech-hindi" {
+                    "नमस्ते, कल शाम को हम सब घर पर मिल रहे हैं। तुम सात बजे तक आ जाना और रास्ते से थोड़ा दूध ले आना।"
+                } else {
+                    "Hey, are we still on for tomorrow? I was thinking we could meet at the library around 3.30, and then grab something to eat."
+                };
+                for (id, state) in [
+                    (
+                        "ada-voice",
+                        match part {
+                            "speech-offer" => Some(State::Offer),
+                            "speech-download" => Some(State::Waiting),
+                            "speech-failed" => Some(State::Failed(Failure::Silent)),
+                            _ => Some(State::Ready(text.into())),
+                        },
+                    ),
+                    ("you-voice", None),
+                ] {
+                    let path = app.dirs.media_cache_dir().join(format!("demo-{id}.ogg"));
+                    if let Some(message) = app
+                        .conversations
+                        .get_mut(&open)
+                        .and_then(|conversation| conversation.message_mut(id))
+                        && let crate::model::Content::Audio { media, .. } = &mut message.content
+                    {
+                        media.path = Some(path.clone());
+                    }
+                    if let Some(state) = state {
+                        app.speech.fixture(path, model, state);
+                    }
+                }
+                if part == "speech-download" {
+                    app.speech.download_fixture(model, 34);
+                }
+            }
             "recording" => app.recording = Some(crate::audio::Recorder::rehearsal()),
             // Shows the native image preview over the demo chat.
             "preview" => {
@@ -6963,6 +7003,107 @@ mod tests {
                 .any(|m| matches!(m.content, Content::Revoked))
         );
         assert!(ada.messages.iter().any(|m| m.quoted.is_some()));
+    }
+
+    /// Custom: every word a transcript puts in a bubble takes its click, in
+    /// the style this build runs in, whose message box floats over the chat.
+    #[test]
+    fn transcripts_are_asked_for_answered_and_copied_with_clicks() {
+        use crate::model::Action;
+        for theme in ["dark", "messages"] {
+            for (stage, label, expected) in [
+                ("speech", "Transcribe", "ask you-voice"),
+                ("speech", "Copy text", "copy"),
+                ("speech-offer", "Download", "agree ada-voice"),
+                ("speech-offer", "Not now", "dismiss ada-voice"),
+                ("speech-download", "Cancel", "dismiss ada-voice"),
+                ("speech-failed", "Try again", "ask ada-voice"),
+            ] {
+                let mut app = app();
+                apply_flags(&mut app, Some(&format!("{theme},{stage}")));
+                let open = app.open_chat.clone().unwrap();
+                app.conversations
+                    .get_mut(&open)
+                    .unwrap()
+                    .messages
+                    .retain(|row| row.id == "ada-voice" || row.id == "you-voice");
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                app.attach(&ctx);
+                render(&mut app, &ctx);
+                let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+                let (_, _, at) = nodes
+                    .iter()
+                    .find(|(text, _, _)| text == label)
+                    .unwrap_or_else(|| panic!("{theme} {stage}: no {label} in {nodes:?}"));
+                let pointer = |pressed| egui::Event::PointerButton {
+                    pos: *at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                // Drawn without the app's own handling, so the click's
+                // action is still there to be read.
+                let mut seen = Vec::new();
+                for events in [
+                    vec![egui::Event::PointerMoved(*at)],
+                    vec![pointer(true)],
+                    vec![pointer(false)],
+                ] {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1180.0, 780.0),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| crate::ui::show(&mut app, ui),
+                    );
+                    output.textures_delta.clear();
+                    seen.append(&mut app.actions);
+                }
+                let name = |path: &std::path::Path| {
+                    let stem = path.file_stem().unwrap().to_string_lossy();
+                    stem.trim_start_matches("demo-").to_owned()
+                };
+                let seen: Vec<String> = seen
+                    .iter()
+                    .filter_map(|action| match action {
+                        Action::Transcribe { audio, download } => Some(format!(
+                            "{} {}",
+                            if *download { "agree" } else { "ask" },
+                            name(audio)
+                        )),
+                        Action::DismissTranscript(audio) => {
+                            Some(format!("dismiss {}", name(audio)))
+                        }
+                        Action::CopyText(text) if text.contains("library") => Some("copy".into()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(seen, [expected], "{theme} {stage}: {label}");
+            }
+        }
+    }
+
+    /// Custom: no transcripts, no word for them.
+    #[test]
+    fn switched_off_transcripts_leave_the_player_as_it_was() {
+        let mut app = app();
+        apply_flags(&mut app, Some("messages,speech"));
+        app.settings.speech_model = None;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            !nodes
+                .iter()
+                .any(|(text, _, _)| text == "Transcribe" || text == "Copy text")
+        );
     }
 
     #[test]
@@ -10915,6 +11056,12 @@ mod tests {
             "compose-emoji",
             "voice",
             "voice,voice-menu",
+            "speech",
+            "messages,speech",
+            "speech-offer",
+            "speech-download",
+            "speech-failed",
+            "speech-hindi",
             "recording",
             "preview",
             "gifs",

@@ -509,6 +509,14 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         |settings| &mut settings.history_prefetch,
     );
+    chats.row(
+        translated(locale, "Voice messages as text"),
+        translated(
+            locale,
+            "Adds Transcribe to voice messages. Works offline on this computer, after one download. Parakeet is the best for English; Nemotron also knows Hindi, Arabic, French, Spanish and more.",
+        ),
+        speech_model_picker,
+    );
     // macOS has no public API to pause other apps' media.
     if crate::media_pause::SUPPORTED {
         chats.toggle(
@@ -1295,6 +1303,48 @@ fn font_picker(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     theme::reveal_focus(&response.response);
+}
+
+/// Custom: which model turns voice messages into text, and a way to have its
+/// half a gigabyte back.
+fn speech_model_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::transcription::SpeechModel;
+    let palette = app.palette;
+    let selected = app.settings.speech_model;
+    let label = |model: Option<SpeechModel>| {
+        crate::i18n::gettext(
+            app.locale,
+            match model {
+                None => "Off",
+                Some(SpeechModel::Parakeet) => "Parakeet (English)",
+                Some(SpeechModel::Nemotron) => "Nemotron (30 languages)",
+            },
+        )
+    };
+    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+        let response = egui::ComboBox::from_id_salt("speech_model")
+            .selected_text(label(selected))
+            .width(200.0_f32.min(ui.available_width()))
+            .show_ui(ui, |ui| {
+                for model in std::iter::once(None).chain(SpeechModel::ALL.map(Some)) {
+                    if theme_option(ui, &palette, &label(model), selected == model) {
+                        app.actions.push(Action::SetSpeechModel(model));
+                    }
+                }
+            });
+        theme::reveal_focus(&response.response);
+        for model in SpeechModel::ALL {
+            if !app.speech.downloaded(model) {
+                continue;
+            }
+            let delete = crate::i18n::gettext(app.locale, "Delete {model} ({size})")
+                .replace("{model}", model.name())
+                .replace("{size}", &crate::util::bytes(model.download_bytes()));
+            if theme::soft_button(ui, &palette, Some(Icon::Trash), &delete, false).clicked() {
+                app.actions.push(Action::DeleteSpeechModel(model));
+            }
+        }
+    });
 }
 
 fn language_picker(ui: &mut egui::Ui, app: &mut App) {

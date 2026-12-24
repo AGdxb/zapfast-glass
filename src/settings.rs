@@ -472,6 +472,9 @@ pub struct Settings {
     /// Custom: Liquid Glass on the reply preview above the composer, as on
     /// the other strips there, in the Messages style. Off, it is solid.
     pub glass_reply_preview: bool,
+    /// Custom: the model that turns voice messages into text, or `None` for
+    /// no such offer.
+    pub speech_model: Option<crate::transcription::SpeechModel>,
     /// Custom: the colour of your own bubbles in the Messages style, and of
     /// the accent that goes with them, as red, green and blue. `None` is
     /// WhatsApp's green.
@@ -707,6 +710,7 @@ impl Default for Settings {
             auto_download: true,
             show_wallpaper: true,
             glass_reply_preview: true,
+            speech_model: Some(crate::transcription::SpeechModel::default()),
             bubble_color: None,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,

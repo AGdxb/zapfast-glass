@@ -718,6 +718,8 @@ pub struct App {
     pub player: Player,
     /// In-chat video player.
     pub video: crate::video::Player,
+    /// Custom: voice messages as text.
+    pub speech: crate::transcription::Speech,
     /// Chat of the loaded video; leaving it stops the video.
     video_chat: Option<ChatId>,
     /// The status post whose video the Updates viewer last started, while
@@ -1719,6 +1721,8 @@ impl App {
         // With a password set, ZapFast starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
+        // A cache: what is in it can always be downloaded again.
+        let speech_folder = dirs.cache.join("speech");
         let mut app = Self {
             dirs,
             settings,
@@ -1828,6 +1832,7 @@ impl App {
             composer_tools_open: false,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
+            speech: crate::transcription::Speech::new(speech_folder),
             video_chat: None,
             video_status: None,
             video_wanted: None,
@@ -11015,6 +11020,25 @@ impl App {
                 self.settings.bubble_color = color;
                 self.mark_settings_dirty();
             }
+            Action::Transcribe { audio, download } => {
+                if let Some(model) = self.settings.speech_model {
+                    self.speech.ask(audio, model, download, &self.waker);
+                }
+            }
+            Action::DismissTranscript(audio) => self.speech.dismiss(&audio),
+            Action::SetSpeechModel(model) => {
+                self.settings.speech_model = model;
+                self.mark_settings_dirty();
+            }
+            Action::DeleteSpeechModel(model) => {
+                if let Err(error) = self.speech.delete(model) {
+                    log::warn!("could not delete a speech model: {error}");
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Could not delete the speech model",
+                    ));
+                }
+            }
             Action::PickWallpaperImage => self.backend.send(Command::PickWallpaperImage),
             Action::RemoveWallpaperImage => {
                 if self.account_mut().settings.wallpaper_image.take().is_some() {
@@ -13563,6 +13587,7 @@ impl App {
         self.flush_open_draft();
         self.recording = None;
         self.camera = None;
+        self.speech.shutdown();
         // A background resume would die with the process.
         if self.media_hold.take().is_some() {
             crate::media_pause::settle(Duration::from_secs(2));

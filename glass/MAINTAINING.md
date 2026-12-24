@@ -32,6 +32,8 @@ GitHub switches scheduled workflows off in a repository that has seen no activit
 
 Make the change, raise the number in `glass/REV` by one, commit both, and push to `main`. The workflow builds and publishes it. Without a higher `REV` the push publishes nothing, because that version already exists.
 
+The speech engine behind **Transcribe** is C++ built with CMake: `brew install cmake` once. GitHub's Macs have it.
+
 Before pushing:
 
 ```sh

@@ -172,6 +172,13 @@ name or description, in the interface language or in English.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.
+- **Voice messages as text**: the speech model behind **Transcribe** on voice
+  messages and audio files: Parakeet (English, the default), Nemotron (some
+  thirty languages), or Off. A downloaded model is in `speech/` inside the
+  cache folder, and the button under the choice deletes it. A copy of the same
+  model that another app keeps in `~/.cache/huggingface/hub` is used instead of
+  downloading one, and is never changed or deleted. See
+  [Voice messages as text]({{ '/using-zapfast/#voice-messages-as-text' | relative_url }}).
 - **Fetch older history**: off by default, and set for
   each number. When on, ZapFast asks the phone for older messages without you
   scrolling: the open chat first, then pinned chats and the ten most recently

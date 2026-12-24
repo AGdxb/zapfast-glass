@@ -23,6 +23,9 @@ use crate::wallpaper;
 use super::focus::{self, Stop, TabStop};
 use super::widgets;
 
+// Custom: transcripts of voice messages.
+mod speech;
+
 /// Group-message avatar size.
 const SENDER_AVATAR: f32 = 28.0;
 const BODY_SIZE: f32 = widgets::MESSAGE_TEXT_SIZE;
@@ -3150,6 +3153,9 @@ struct View<'a> {
     /// The speed this chat's voice messages play at.
     voice_speed: f32,
     video: &'a crate::video::Player,
+    /// Custom: voice messages as text, and the model that makes them.
+    speech: &'a crate::transcription::Speech,
+    speech_model: Option<crate::transcription::SpeechModel>,
     copy_rows: Option<&'a std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// How far this chat's downloading attachments have got, by message.
     download_progress: Option<&'a HashMap<String, u8>>,
@@ -3638,6 +3644,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         player: &app.player,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
+        speech: &app.speech,
+        speech_model: app.settings.speech_model,
         // Whole-message exports are already formatted. Do not let the
         // text-selection annotator reinterpret them as drawn body text.
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
@@ -8590,6 +8598,8 @@ pub(crate) fn list_menu(
         player: &app.player,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
+        speech: &app.speech,
+        speech_model: app.settings.speech_model,
         account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
@@ -13360,6 +13370,22 @@ fn voice_player(
             }
         },
     );
+    let transcript = match (&media.path, view.speech_model) {
+        (Some(audio), Some(model)) => speech::show(
+            ui,
+            view,
+            message,
+            audio,
+            model,
+            duration,
+            row.response.rect.right() - reserve,
+            width,
+            reserve,
+            &mut controls,
+            actions,
+        ),
+        _ => None,
+    };
     // Only this frame's rect: one left from an earlier frame, before the row
     // scrolled or the controls went, would keep its clicks from the row.
     let controls_id = player_controls_id(&view.chat.id, &message.id);
@@ -13381,6 +13407,9 @@ fn voice_player(
             chat: view.chat.id.clone(),
             message: message.id.clone(),
         });
+    }
+    if let Some(place) = transcript {
+        return place;
     }
     // The time and ticks share the duration's line, as on the phone. A long
     // error leaves them no room, so they keep a line of their own.
@@ -15428,6 +15457,8 @@ END:VCARD"
             player: &app.player,
             voice_speed: app.settings.voice_speed,
             video: &app.video,
+            speech: &app.speech,
+            speech_model: app.settings.speech_model,
             account_receipts_off: false,
             copy_rows: Some(app.copy_rows.as_ref()),
             download_progress: None,
