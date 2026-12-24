@@ -4728,22 +4728,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
                                 }
                                 if selection.is_none() && receipt_message.is_some_and(row_contains)
                                 {
-                                    ui.vertical_centered(|ui| {
-                                        let button = ui.add_enabled(
-                                            app.is_connected(),
-                                            egui::Button::new(
-                                                egui::RichText::new(receipt_label.as_ref())
-                                                    .font(theme::semibold(12.0))
-                                                    .color(palette.accent),
+                                    ui.add_space(6.0);
+                                    let button = ui
+                                        .vertical_centered(|ui| {
+                                            receipt_button(
+                                                ui,
+                                                &palette,
+                                                receipt_label.as_ref(),
+                                                app.is_connected(),
                                             )
-                                            .small()
-                                            .frame(false),
-                                        );
-                                        theme::reveal_focus(&button);
-                                        if button.clicked() {
-                                            actions.push(Action::SendReadReceipts(chat.id.clone()));
-                                        }
-                                    });
+                                        })
+                                        .inner;
+                                    ui.add_space(4.0);
+                                    if button.clicked() {
+                                        actions.push(Action::SendReadReceipts(chat.id.clone()));
+                                    }
                                 }
                                 ui.unique_id()
                             },
@@ -5898,6 +5897,83 @@ fn manual_receipt_message<'a>(
         return None;
     }
     unread_divider_message(messages, 1).map(|message| message.id.as_str())
+}
+
+/// Custom: the button that lets a deferred chat's senders know they were
+/// read: a pill in the accent's colour with the ticks it is about to turn
+/// blue, which fills up under the pointer.
+fn receipt_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    connected: bool,
+) -> egui::Response {
+    const HEIGHT: f32 = 32.0;
+    const ICON: f32 = 17.0;
+    const GAP: f32 = 7.0;
+    const SIDE: f32 = 15.0;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::semibold(13.0),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(SIDE + ICON + GAP + galley.size().x + SIDE + 2.0, HEIGHT);
+    let sense = if connected {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, connected, label));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        connected && (response.hovered() || response.has_focus()),
+        0.12,
+    );
+    let faded = if connected { 1.0 } else { 0.5 };
+    // Opaque: it lies over the wallpaper.
+    let ground = if palette.dark {
+        palette.chat
+    } else {
+        palette.bubble_in
+    };
+    let rest = ground.lerp_to_gamma(palette.accent, 0.20);
+    let fill = rest.lerp_to_gamma(palette.accent, hover);
+    let ink = palette
+        .accent
+        .lerp_to_gamma(palette.on_accent, hover)
+        .gamma_multiply(faded);
+    let pressed = response.is_pointer_button_down_on();
+    let drawn = if pressed { rect.shrink(1.0) } else { rect };
+    ui.painter().rect(
+        drawn,
+        CornerRadius::same((HEIGHT / 2.0) as u8),
+        fill,
+        Stroke::new(
+            1.0,
+            palette.accent.gamma_multiply((0.45 + 0.55 * hover) * faded),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let icon = Rect::from_center_size(
+        pos2(rect.left() + SIDE + ICON / 2.0, rect.center().y),
+        Vec2::splat(ICON),
+    );
+    theme::paint_icon(ui, Icon::CheckCheck, icon, ICON, ink);
+    ui.painter().galley_with_override_text_color(
+        pos2(icon.right() + GAP, rect.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
+    theme::reveal_focus(&response);
+    if connected {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// The system row a disappearing-message timer change leaves in the

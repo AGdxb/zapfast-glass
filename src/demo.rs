@@ -3792,6 +3792,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_anchor = Some(target.clone());
                 app.jump_highlight = Some(crate::app::JumpHighlight::new(group.to_owned(), target));
             }
+            // Custom: a chat whose read receipts wait for the button.
+            "deferred" => {
+                app.account_mut().settings.defer_read_receipts = true;
+                let open = app.open_chat.clone().unwrap_or_default();
+                if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == open) {
+                    chat.unread = 2;
+                }
+            }
             "unread-divider" => {
                 let id = SAMPLES[1].id.to_owned();
                 app.open_chat = Some(id.clone());
@@ -7088,6 +7096,44 @@ mod tests {
                 assert_eq!(seen, [expected], "{theme} {stage}: {label}");
             }
         }
+    }
+
+    /// Custom: the button takes its click in the style this build runs in.
+    #[test]
+    fn deferred_receipts_are_sent_with_a_click() {
+        let mut app = app();
+        apply_flags(&mut app, Some("messages,deferred"));
+        let chat = app.open_chat.clone().unwrap();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let (_, _, at) = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Send read receipts")
+            .expect("the button is under the newest unread message");
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos: *at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(app.chat(&chat).unwrap().unread, 2);
+        for events in [
+            vec![egui::Event::PointerMoved(*at)],
+            vec![pointer(true)],
+            vec![pointer(false)],
+        ] {
+            frame_with(&mut app, &ctx, events);
+        }
+        assert_eq!(app.chat(&chat).unwrap().unread, 0);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            !nodes
+                .iter()
+                .any(|(label, _, _)| label == "Send read receipts")
+        );
     }
 
     /// Custom: no transcripts, no word for them.
