@@ -9780,18 +9780,9 @@ fn content(
             seconds,
             waveform,
             ..
-        } => {
-            let footer = voice_player(
-                ui, view, message, media, *seconds, waveform, width, reserve, actions,
-            );
-            if media.path.is_some() {
-                audio_transcript(ui, view, media, width, actions);
-                // The footer follows the transcript rather than overlapping the player.
-                None
-            } else {
-                footer
-            }
-        }
+        } => voice_player(
+            ui, view, message, media, *seconds, waveform, width, reserve, actions,
+        ),
         Content::Document {
             media,
             file_name,
@@ -13329,6 +13320,31 @@ fn voice_player(
             }
         },
     );
+    // Keep the time on the duration line until a transcript needs more space.
+    let mut separate_footer = false;
+    if let Some(path) = &media.path {
+        let state = view.transcriptions.state(path);
+        let right = row.response.rect.right() - reserve - 8.0;
+        let slot = duration.filter(|time| time.right() + 96.0 <= right);
+        if state.is_none()
+            && let Some(time) = slot
+        {
+            let at = Rect::from_center_size(
+                pos2(time.right() + 48.0, time.center().y),
+                vec2(80.0, 16.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+            if view.transcriptions.busy() {
+                child.disable();
+            }
+            let response = child.place(at, transcribe_button(view, false));
+            controls = controls.union(response.rect);
+            request_transcription(response, view, path, actions);
+        } else {
+            audio_transcript(ui, view, path, state, width, actions);
+            separate_footer = true;
+        }
+    }
     // Only this frame's rect: one left from an earlier frame, before the row
     // scrolled or the controls went, would keep its clicks from the row.
     let controls_id = player_controls_id(&view.chat.id, &message.id);
@@ -13351,6 +13367,9 @@ fn voice_player(
             message: message.id.clone(),
         });
     }
+    if separate_footer {
+        return None;
+    }
     // The time and ticks share the duration's line, as on the phone. A long
     // error leaves them no room, so they keep a line of their own.
     let right = row.response.rect.right();
@@ -13364,24 +13383,54 @@ fn voice_player(
         })
 }
 
+fn transcribe_button(view: &View<'_>, retry: bool) -> egui::Button<'static> {
+    let label = if retry {
+        crate::i18n::gettext(view.locale, "Retry transcription")
+    } else {
+        crate::i18n::gettext(view.locale, "Transcribe")
+    };
+    egui::Button::new(label.into_owned()).small().truncate()
+}
+
+fn request_transcription(
+    response: egui::Response,
+    view: &View<'_>,
+    path: &std::path::Path,
+    actions: &mut Vec<Action>,
+) {
+    if response.on_hover_text(crate::i18n::gettext(view.locale,
+        "Free, offline transcription. Audio stays on your device. Transcripts may contain mistakes."
+    )).clicked() {
+        actions.push(Action::TranscribeAudio(path.to_path_buf()));
+    }
+}
+
 /// On-demand local transcription, kept separate from playback and receipts.
 fn audio_transcript(
     ui: &mut egui::Ui,
     view: &View<'_>,
-    media: &Media,
+    path: &std::path::Path,
+    state: Option<crate::transcription::State>,
     width: f32,
     actions: &mut Vec<Action>,
 ) {
     use crate::transcription::State;
-    let Some(path) = &media.path else { return };
     ui.add_space(4.0);
     ui.scope(|ui| {
         ui.set_max_width(width);
-        match view.transcriptions.state(path) {
-            Some(State::Running) => { ui.label("Transcribing on your device…"); }
+        match state {
+            Some(State::Running) => {
+                ui.label(crate::i18n::gettext(
+                    view.locale,
+                    "Transcribing on your device…",
+                ));
+            }
             Some(State::Ready(text)) => {
                 ui.add(egui::Label::new(text.as_ref()).wrap().selectable(true));
-                if ui.small_button("Copy transcript").clicked() {
+                if ui
+                    .small_button(crate::i18n::gettext(view.locale, "Copy transcript"))
+                    .clicked()
+                {
                     actions.push(Action::CopyText(text.to_string()));
                 }
             }
@@ -13389,12 +13438,11 @@ fn audio_transcript(
                 if let Some(State::Failed(error)) = &state {
                     ui.add(egui::Label::new(error.as_str()).wrap());
                 }
-                let label = if state.is_some() { "Retry transcription" } else { "Transcribe" };
-                if ui.add_enabled(!view.transcriptions.busy(), egui::Button::new(label).small())
-                    .on_hover_text("Free, offline transcription. Audio stays on your device. Transcripts may contain mistakes.")
-                    .clicked() {
-                    actions.push(Action::TranscribeAudio(path.clone()));
-                }
+                let response = ui.add_enabled(
+                    !view.transcriptions.busy(),
+                    transcribe_button(view, state.is_some()),
+                );
+                request_transcription(response, view, path, actions);
             }
         }
     });
@@ -14319,12 +14367,12 @@ END:VCARD"
         assert!(palette.vibrant());
         assert!(!crate::settings::Settings::default().glass_reply_preview);
         let ctx = egui::Context::default();
-        let solid = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut solid = ctx.run_ui(egui::RawInput::default(), |ui| {
             reply_preview_frame(ui, &palette, false, |ui| {
                 ui.label("Replying");
             });
         });
-        let glass = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut glass = ctx.run_ui(egui::RawInput::default(), |ui| {
             reply_preview_frame(ui, &palette, true, |ui| {
                 ui.label("Replying");
             });
@@ -14338,6 +14386,8 @@ END:VCARD"
                 )
             })
         };
+        solid.textures_delta.clear();
+        glass.textures_delta.clear();
         assert!(is_solid(&solid));
         assert!(!is_solid(&glass));
     }
