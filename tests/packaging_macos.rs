@@ -16,9 +16,8 @@ fn packaging(file: &str) -> String {
 
 #[test]
 fn the_bundle_carries_the_agent_that_starts_in_the_tray() {
-    // The identifier from before the rename, which the linked device and the
-    // keychain entries still go by.
-    let id = "me.paolino.fastsapp";
+    // Glass has its own login item so it can run alongside ZapFast.
+    let id = "com.agdxb.zapfast-glass";
     assert!(packaging("Info.plist").contains(&format!("<string>{id}</string>")));
     assert_eq!(
         packaging("autostart.plist"),

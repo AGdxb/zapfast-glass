@@ -500,7 +500,7 @@ pub fn lines(
 }
 
 /// The bundle identifier packaging/macos gives the app.
-const MACOS_BUNDLE_ID: &str = "me.paolino.fastsapp";
+const MACOS_BUNDLE_ID: &str = "com.agdxb.zapfast-glass";
 
 /// The identity notifications are sent under. macOS refuses a client whose
 /// identity is not the running bundle's before it asks for permission, so a
@@ -538,7 +538,7 @@ fn deliver(
     };
     let client = match CLIENT.get_or_init(|| {
         Client::new(
-            App::new(notification_app_id(), "ZapFast")
+            App::new(notification_app_id(), "ZapFast Glass")
                 .desktop_entry("zapfast")
                 .icon("zapfast")
                 // ZapFast's green, the theme's accent, behind the logo on

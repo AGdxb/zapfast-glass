@@ -20,15 +20,15 @@ pub struct AppDirs {
 
 impl AppDirs {
     pub fn discover() -> Self {
-        match Self::of("zapfast") {
+        match Self::of("zapfast-glass") {
             Some(dirs) => dirs,
             None => {
                 let fallback = std::env::current_dir().unwrap_or_default();
                 Self {
-                    config: fallback.join("zapfast-config"),
-                    state: fallback.join("zapfast-state"),
-                    cache: fallback.join("zapfast-cache"),
-                    runtime: fallback.join("zapfast-run"),
+                    config: fallback.join("zapfast-glass-config"),
+                    state: fallback.join("zapfast-glass-state"),
+                    cache: fallback.join("zapfast-glass-cache"),
+                    runtime: fallback.join("zapfast-glass-run"),
                 }
             }
         }
