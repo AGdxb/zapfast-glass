@@ -4348,6 +4348,30 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }
                 }
             }
+            "transcription" => {
+                let open = app.open_chat.clone().unwrap_or_default();
+                let examples = [
+                    ("ada-voice", crate::transcription::State::Ready("Please meet me at the library tomorrow at three. Bring your notes and we can work on the project together.".into())),
+                    ("you-voice", crate::transcription::State::Running),
+                ];
+                for (id, state) in examples {
+                    let path = app.dirs.media_cache_dir().join(format!("demo-{id}.ogg"));
+                    if let Some(message) = app
+                        .conversations
+                        .get_mut(&open)
+                        .and_then(|conversation| conversation.message_mut(id))
+                        && let Content::Audio { media, .. } = &mut message.content
+                    {
+                        media.path = Some(path.clone());
+                    }
+                    app.transcriptions.fixture(path, state);
+                }
+                if let Some(conversation) = app.conversations.get_mut(&open) {
+                    conversation
+                        .messages
+                        .retain(|row| row.id == "ada-voice" || row.id == "you-voice");
+                }
+            }
             "voice" => {
                 // Use a valid clip for playback tests.
                 let tone: Vec<f32> = (0..crate::voice::RATE * 6)
@@ -6907,6 +6931,36 @@ mod tests {
                 .any(|m| matches!(m.content, Content::Revoked))
         );
         assert!(ada.messages.iter().any(|m| m.quoted.is_some()));
+    }
+
+    #[test]
+    fn audio_transcription_shows_text_and_a_copy_action_without_playback() {
+        let mut app = app();
+        apply_flags(&mut app, Some("transcription"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        // Keep the fixture rows visible regardless of the sample conversation's length.
+        let open = app.open_chat.clone().unwrap();
+        app.conversations
+            .get_mut(&open)
+            .unwrap()
+            .messages
+            .retain(|row| row.id == "ada-voice" || row.id == "you-voice");
+        render(&mut app, &ctx);
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(nodes.iter().any(|(label, _, _)| label == "Copy transcript"));
+        assert!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label.contains("Please meet me at the library"))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|(label, _, _)| label == "Transcribing on your device…")
+        );
+        assert!(app.player.loading_or_current().is_none());
     }
 
     #[test]
@@ -10859,6 +10913,8 @@ mod tests {
             "compose-emoji",
             "voice",
             "voice,voice-menu",
+            "transcription",
+            "transcription,light",
             "recording",
             "preview",
             "gifs",

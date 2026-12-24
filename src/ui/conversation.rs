@@ -3124,6 +3124,7 @@ struct View<'a> {
     /// The motion photo of this chat whose clip plays.
     motion_playing: Option<&'a str>,
     player: &'a crate::audio::Player,
+    transcriptions: &'a crate::transcription::Transcriber,
     /// The speed this chat's voice messages play at.
     voice_speed: f32,
     video: &'a crate::video::Player,
@@ -3613,6 +3614,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
             .filter(|(playing, _)| *playing == chat.id)
             .map(|(_, message)| message.as_str()),
         player: &app.player,
+        transcriptions: &app.transcriptions,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
         // Whole-message exports are already formatted. Do not let the
@@ -8549,6 +8551,7 @@ pub(crate) fn list_menu(
         // A row drawn outside the conversation holds still.
         animate: false,
         player: &app.player,
+        transcriptions: &app.transcriptions,
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
         account_receipts_off: app.account_receipts_off,
@@ -9777,9 +9780,18 @@ fn content(
             seconds,
             waveform,
             ..
-        } => voice_player(
-            ui, view, message, media, *seconds, waveform, width, reserve, actions,
-        ),
+        } => {
+            let footer = voice_player(
+                ui, view, message, media, *seconds, waveform, width, reserve, actions,
+            );
+            if media.path.is_some() {
+                audio_transcript(ui, view, media, width, actions);
+                // The footer follows the transcript rather than overlapping the player.
+                None
+            } else {
+                footer
+            }
+        }
         Content::Document {
             media,
             file_name,
@@ -13352,6 +13364,42 @@ fn voice_player(
         })
 }
 
+/// On-demand local transcription, kept separate from playback and receipts.
+fn audio_transcript(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    media: &Media,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
+    use crate::transcription::State;
+    let Some(path) = &media.path else { return };
+    ui.add_space(4.0);
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        match view.transcriptions.state(path) {
+            Some(State::Running) => { ui.label("Transcribing on your device…"); }
+            Some(State::Ready(text)) => {
+                ui.add(egui::Label::new(text.as_ref()).wrap().selectable(true));
+                if ui.small_button("Copy transcript").clicked() {
+                    actions.push(Action::CopyText(text.to_string()));
+                }
+            }
+            state => {
+                if let Some(State::Failed(error)) = &state {
+                    ui.add(egui::Label::new(error.as_str()).wrap());
+                }
+                let label = if state.is_some() { "Retry transcription" } else { "Transcribe" };
+                if ui.add_enabled(!view.transcriptions.busy(), egui::Button::new(label).small())
+                    .on_hover_text("Free, offline transcription. Audio stays on your device. Transcripts may contain mistakes.")
+                    .clicked() {
+                    actions.push(Action::TranscribeAudio(path.clone()));
+                }
+            }
+        }
+    });
+}
+
 /// Voice-recording controls and live waveform.
 fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -15381,6 +15429,7 @@ END:VCARD"
             now: 0,
             animate: false,
             player: &app.player,
+            transcriptions: &app.transcriptions,
             voice_speed: app.settings.voice_speed,
             video: &app.video,
             account_receipts_off: false,

@@ -86,6 +86,7 @@ pub struct Account {
     /// chat again within `AVATAR_REVALIDATE` does not ask WhatsApp again.
     pub(crate) avatar_revalidations: HashMap<(String, bool), Instant>,
     pub(crate) played_told: HashSet<String>,
+    pub transcriptions: crate::transcription::Transcriber,
     /// How far each downloading attachment has got, by chat and message, as
     /// the worker last said.
     pub download_progress: HashMap<ChatId, HashMap<String, u8>>,
@@ -284,6 +285,7 @@ impl Account {
             avatar_full_requests: HashSet::new(),
             avatar_revalidations: HashMap::new(),
             played_told: HashSet::new(),
+            transcriptions: crate::transcription::Transcriber::default(),
             download_progress: HashMap::new(),
             uploads: Vec::new(),
             stickers: Vec::new(),

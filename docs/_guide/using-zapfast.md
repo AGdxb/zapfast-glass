@@ -604,6 +604,27 @@ Their next message ends the dots right away, even when WhatsApp's own "stopped t
 A voice message or audio file whose download fails says why in its player and
 retries when clicked, and the message keeps its width.
 
+### Free audio transcription
+
+Download an audio message, then click **Transcribe** below its player. The
+transcript appears in the same bubble with **Copy transcript**. Recognition
+runs on your device using the free whisper.cpp engine and multilingual Whisper
+base model. It needs no account, API key, card, subscription, or network access.
+Transcribing does not play audio or send a playback receipt. Results may contain
+mistakes, especially for short, noisy, or mixed-language recordings.
+
+Transcripts stay in memory for the current session (up to 64 audio files per
+account). Temporary audio and text files are removed after recognition. One
+transcription runs at a time; files are limited to 32 MB and 30 minutes.
+
+The customized macOS installation includes the speech model and uses the
+installed Homebrew `whisper-cli`. For other installations, install whisper.cpp
+and put `whisper-cli` (`whisper-cli.exe` on Windows) on PATH. Place
+`ggml-base.bin` in `models/` beside the app executable, or set
+`ZAPFAST_WHISPER_MODEL` to its absolute path. macOS bundles can keep it under
+`Contents/Resources/transcription/`. Missing components show an error with a
+retry button. Audio is never uploaded to a transcription service.
+
 ## Calls
 
 The phone and camera buttons in a one-to-one chat's header start a voice or a

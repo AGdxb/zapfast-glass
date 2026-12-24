@@ -3175,6 +3175,8 @@ pub enum Action {
     },
     /// Plays or pauses a staged audio attachment without sending it.
     PlayAttachmentAudio(crate::app::AttachmentId),
+    /// Transcribes a downloaded audio message locally, without playing it.
+    TranscribeAudio(PathBuf),
     /// Plays or pauses a downloaded voice or audio message.
     PlayVoice {
         message: String,

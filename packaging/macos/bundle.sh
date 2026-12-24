@@ -45,6 +45,12 @@ sounds="$here/../../assets/sounds"
 cp "$sounds/receive.wav" "$app/Contents/Resources/zapfast-receive.wav"
 cp "$sounds/alert.wav" "$app/Contents/Resources/zapfast-alert.wav"
 
+# Optional offline transcription model for customized installations.
+if [ -n "${ZAPFAST_WHISPER_MODEL:-}" ]; then
+    mkdir -p "$app/Contents/Resources/transcription"
+    cp "$ZAPFAST_WHISPER_MODEL" "$app/Contents/Resources/transcription/ggml-base.bin"
+fi
+
 # Attach the microphone entitlement before native-packages preserves it when
 # replacing the ad-hoc signature with a hardened Developer ID signature.
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then

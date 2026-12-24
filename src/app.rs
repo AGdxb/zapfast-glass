@@ -9637,6 +9637,11 @@ impl App {
                     }
                 }
             }
+            Action::TranscribeAudio(path) => {
+                let cache = self.account().dirs.cache.clone();
+                let waker = self.waker.clone();
+                self.transcriptions.start(path, cache, waker);
+            }
             Action::PlayVoice { message, path } => self.play_voice(message, path),
             Action::PlayVideo { message, path } => self.play_video(message, path),
             Action::PlayVideoWhenDownloaded(message) => {
