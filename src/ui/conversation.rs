@@ -83,6 +83,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 header(app, ui, &chat);
                 super::banner(app, ui);
                 super::voice_bar::show(app, ui);
+                year_strip(app, ui, &chat);
                 let bar = ui.min_rect();
                 // Strongest at the top, both ease off from within the bar to
                 // a little below it, so where they start never shows.
@@ -152,6 +153,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui);
     super::voice_bar::show(app, ui);
     pin_banner(app, ui, &chat);
+    year_strip(app, ui, &chat);
     let review = attachment_review(app, ui, &chat);
     composer(app, ui, &chat, review);
     if review.is_some() {
@@ -314,6 +316,79 @@ fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
         let next = rows[next_pin(rows.len(), shown)].id.clone();
         ui.ctx().data_mut(|data| data.insert_temp(cursor_id, next));
     }
+}
+
+/// Custom: fetches the rest of a chat's year from the phone, or stops that. In
+/// the chat's own menu and in the one of its row.
+pub(super) fn year_item(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
+    // The phone keeps no history of channels and broadcast lists to send.
+    if chat.is_channel() || chat.kind == crate::model::ChatKind::Broadcast {
+        return;
+    }
+    if app
+        .year_load
+        .as_ref()
+        .is_some_and(|load| load.chat == chat.id)
+    {
+        if super::menu::item(ui, Some(Icon::X), "Stop loading the year") {
+            app.actions.push(Action::StopYear);
+        }
+    } else if super::menu::item_enabled(ui, Some(Icon::Clock), "Load entire year", !chat.locked) {
+        app.actions.push(Action::LoadYear(
+            chat.id.clone(),
+            crate::wrapped::latest_year(),
+        ));
+    }
+}
+
+/// Custom: how high the line about a year on its way is.
+const YEAR_ROW_HEIGHT: f32 = 32.0;
+const YEAR_ROW_INSET: f32 = 18.0;
+
+/// Custom: a line under the header while the chat's year is on its way, with
+/// how far it is and a way to stop it.
+fn year_strip(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let Some(load) = app.year_load.as_ref().filter(|load| load.chat == chat.id) else {
+        return;
+    };
+    let [line, hint] = super::wrapped::year_progress(load.year, load.state);
+    let palette = app.palette;
+    let (bar, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), YEAR_ROW_HEIGHT), Sense::hover());
+    response.on_hover_text(hint);
+    if palette.vibrant() {
+        // Messages scroll by under a floating header: a pill like the name's.
+        let pill = bar.shrink2(vec2(6.0, 1.0));
+        ui.painter().add(glass(&palette, pill, pill.height() / 2.0));
+    } else {
+        ui.painter().rect_filled(bar, 0.0, palette.panel);
+    }
+    let icon = Rect::from_center_size(
+        pos2(bar.left() + YEAR_ROW_INSET + PIN_ICON / 2.0, bar.center().y),
+        Vec2::splat(PIN_ICON),
+    );
+    theme::paint_icon(ui, Icon::Clock, icon, 15.0, palette.accent);
+    let mut inside = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("year")
+            .max_rect(Rect::from_min_max(
+                pos2(icon.right() + 8.0, bar.top()),
+                pos2(bar.right() - YEAR_ROW_INSET, bar.bottom()),
+            ))
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let stop = theme::link(&mut inside, "Stop", theme::medium(13.0), palette.accent);
+    stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Stop loading"));
+    if stop.clicked() {
+        app.actions.push(Action::StopYear);
+    }
+    let room = (inside.available_width() - 12.0).max(1.0);
+    let line = widgets::line(&inside, &line, theme::regular(13.0), palette.text, room, 1);
+    line.paint(
+        &inside,
+        pos2(icon.right() + 8.0, bar.center().y - line.size().y / 2.0),
+        palette.text,
+    );
 }
 
 /// Where the pin line keeps the id of the pin it shows, per chat.
@@ -982,6 +1057,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             ) {
                                 app.actions.push(Action::OpenWrapped(chat.id.clone()));
                             }
+                            year_item(app, ui, chat);
                             if super::menu::item_enabled(
                                 ui,
                                 Some(Icon::Download),

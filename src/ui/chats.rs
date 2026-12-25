@@ -2659,6 +2659,7 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     {
         app.actions.push(Action::OpenWrapped(chat.id.clone()));
     }
+    super::conversation::year_item(app, ui, chat);
     let archive_label = if chat.archived {
         crate::i18n::gettext(locale, "Unarchive")
     } else {

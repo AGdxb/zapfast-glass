@@ -11116,6 +11116,18 @@ impl App {
             }
             Action::LoadYear(chat, year) => {
                 if self.chat(&chat).is_some_and(|chat| !chat.locked) {
+                    // One at a time: the phone answers no faster for two.
+                    if let Some(other) = self
+                        .year_load
+                        .take()
+                        .filter(|load| load.chat != chat)
+                        .and_then(|load| self.chat(&load.chat).cloned())
+                    {
+                        let title = self.chat_title(&other);
+                        self.toast(format!(
+                            "Stopped loading {title}. What came is kept, and it can go on later"
+                        ));
+                    }
                     self.year_load = Some(crate::wrapped::YearLoad {
                         chat: chat.clone(),
                         year,

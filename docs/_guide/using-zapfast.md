@@ -654,6 +654,20 @@ or abuse, and its Data Controls can turn that off too. Nothing is sent without
 that press. Choosing a model or Off ends it, and drops what is still waiting to
 be sent.
 
+## Load entire year
+
+**Load entire year**, in a chat's ⋯ menu, in the menu of its row in the chat
+list and on the cover of its Wrapped, fetches that chat's messages back to
+January 1 from your phone (in January, those of the year before). They become
+part of the chat like any others: you can scroll to them and search them.
+
+ZapFast goes back page by page, then asks again about the longest silences, in
+case messages are missing there. A phone sends fifty messages at a time, so a
+busy group can take half an hour or more. Keep WhatsApp open on it. ZapFast can
+be used meanwhile: a line under the chat's header says how far it is, and
+**Stop** ends it. What came is kept, and another try carries on from there. One
+chat loads at a time, and photos and videos are not downloaded with it.
+
 ## Wrapped
 
 **Wrapped**, in a chat's ⋯ menu and in the menu of its row in the chat list,
@@ -677,13 +691,8 @@ folder, which is emptied of such videos the next time ZapFast starts.
 
 It covers this year, or in January the year before, and offers everything
 there is when the chat is older. Only messages saved on this computer count.
-Where some of the year is missing, the cover offers **Load entire year**: ZapFast
-asks your phone for this chat's older messages back to January 1, then asks
-again about the longest silences, in case messages are missing there. A phone
-sends fifty at a time, so a busy group can take half an hour or more. Keep
-WhatsApp open on it; ZapFast can be used meanwhile, the cover says how far it is
-and **Stop loading** ends it. What came is kept, and another try carries on from
-there.
+Where some of the year is missing, the cover offers
+[**Load entire year**](#load-entire-year).
 
 The numbers are worked out on this computer each time, from the encrypted
 archive, and nothing is sent anywhere unless you send it. Forwarded messages do

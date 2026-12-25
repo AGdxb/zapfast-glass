@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::model::{Action, ChatId, ChatKind};
 use crate::theme::{self, Icon};
 use crate::wrapped::{ME, Report, Wrapped};
+pub use copy::loading as year_progress;
 use gl::{Bubble, Ground, Tail, Tones};
 use scenes::{Ask, Hand, Slide, Subject, Year};
 pub use stage::thousands;
@@ -256,8 +257,7 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     let Some(wrapped) = ready else {
         waiting(view, ui, screen, unit, clock);
         if matches!(view.phase, Phase::Nothing(_)) {
-            let today = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
-            let year = today.year() - i16::from(today.month() == 1);
+            let year = crate::wrapped::latest_year();
             let mut stage = Stage {
                 ui,
                 palette: &palette,

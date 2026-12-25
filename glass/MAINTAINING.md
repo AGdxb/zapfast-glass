@@ -48,7 +48,7 @@ cargo test --locked --features demo --lib
 
 Most of ZapFast's tests run in its stock dark theme. This build's look lives in the Messages theme, so test what you change there.
 
-To try it on this Mac first: `glass/install.sh`. The app it replaces is kept at `~/development/zapfast-previous.app`.
+To try it on this Mac first: `glass/install.sh`. It keeps no copy of the app it replaces: every release is on GitHub.
 
 ## When a ZapFast release does not merge
 

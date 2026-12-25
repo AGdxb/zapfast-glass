@@ -4,13 +4,10 @@
 #
 #   glass/install.sh            build what is checked out, and install it
 #   glass/install.sh --update   first take in the newest ZapFast release
-#
-# The app it replaces is kept as ~/development/zapfast-previous.app.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 installed="/Applications/ZapFast.app"
-previous="$HOME/development/zapfast-previous.app"
 
 if [ "${1:-}" = "--update" ]; then
     glass/sync-upstream.sh
@@ -25,11 +22,11 @@ for _ in $(seq 1 15); do
     pgrep -f "ZapFast.app/Contents/MacOS/zapfast" >/dev/null || break
     sleep 1
 done
-if [ -d "$installed" ]; then
-    mkdir -p "$(dirname "$previous")"
-    rm -rf "$previous"
-    mv "$installed" "$previous"
+if pgrep -f "ZapFast.app/Contents/MacOS/zapfast" >/dev/null; then
+    echo "ZapFast is still running; quit it and try again" >&2
+    exit 1
 fi
+rm -rf "$installed"
 ditto dist/app/ZapFast.app "$installed"
 open "$installed"
-echo "Installed ZapFast $version. The app it replaced is at $previous"
+echo "Installed ZapFast $version"

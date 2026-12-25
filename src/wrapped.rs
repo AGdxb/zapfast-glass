@@ -325,6 +325,13 @@ pub struct Wrapped {
     pub complete: bool,
 }
 
+/// The year there is something to say about today: this one, or in January
+/// the one that just ended.
+pub fn latest_year() -> i16 {
+    let today = TimeZone::system().to_datetime(jiff::Timestamp::now());
+    today.year() - i16::from(today.month() == 1)
+}
+
 /// A chat's year on its way here from the phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct YearLoad {

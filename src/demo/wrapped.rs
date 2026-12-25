@@ -428,6 +428,53 @@ mod tests {
         }
     }
 
+    /// The year can be fetched from the chat itself too, where a line under
+    /// the header says how far it is.
+    #[test]
+    fn a_year_loads_from_the_chats_menu() {
+        let size = vec2(1180.0, 780.0);
+        let mut seat = Seat::new("chat", size);
+        let nodes = seat.frame(0.0, Vec::new());
+        assert!(!sees(&nodes, size, "Stop loading"));
+        let chat = seat.app.open_chat.clone().unwrap();
+        let year = crate::wrapped::latest_year();
+        let ask = crate::model::Action::LoadYear(chat.clone(), year);
+        seat.app.actions.push(ask);
+        seat.frame(0.1, Vec::new());
+        let nodes = seat.frame(0.1, Vec::new());
+        let at = nodes
+            .iter()
+            .find(|(text, _)| text == "Stop loading")
+            .unwrap()
+            .1;
+
+        // Another chat's takes its place, and says so.
+        let other = seat
+            .app
+            .chats
+            .iter()
+            .find(|known| known.id != chat && !known.locked)
+            .unwrap()
+            .id
+            .clone();
+        let ask = crate::model::Action::LoadYear(other.clone(), year);
+        seat.app.actions.push(ask);
+        seat.frame(0.1, Vec::new());
+        assert_eq!(seat.app.year_load.as_ref().unwrap().chat, other);
+        let said = &seat.app.toasts.last().unwrap().message;
+        assert!(said.starts_with("Stopped loading "), "{said}");
+        let nodes = seat.frame(0.1, Vec::new());
+        assert!(!sees(&nodes, size, "Stop loading"), "it is not this chat's");
+
+        seat.app
+            .actions
+            .push(crate::model::Action::LoadYear(chat, year));
+        seat.frame(0.1, Vec::new());
+        seat.frame(0.1, Vec::new());
+        seat.click(at);
+        assert!(seat.app.year_load.is_none());
+    }
+
     /// Escape and the button both end the making of a video, and the show is
     /// where it was.
     #[test]

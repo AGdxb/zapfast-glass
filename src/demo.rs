@@ -3123,6 +3123,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_to_bottom = true;
             }
             "settings" => app.page = Page::Settings,
+            // Custom: the open chat's year on its way from the phone.
+            "year-loading" => {
+                if let Some(chat) = app.open_chat.clone() {
+                    app.year_load = Some(crate::wrapped::YearLoad {
+                        chat,
+                        year: crate::wrapped::latest_year(),
+                        state: crate::wrapped::YearState::Loading {
+                            reached: Some(crate::util::now() - 150 * 86_400),
+                            added: 4_250,
+                            waiting: false,
+                        },
+                    });
+                }
+            }
             // Custom: voice messages as text, on this computer, or online
             // without a key and with one.
             "settings-speech" | "settings-groq" | "settings-groq-key" => {
