@@ -12,11 +12,23 @@ const CREAM: Color32 = Color32::from_rgb(255, 246, 230);
 pub fn finale(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
     let tall = s.tall();
     // Nine by sixteen, as a phone shows a picture.
-    let high = if tall { s.h - 250.0 } else { s.h - 116.0 };
+    let high = if hand.filming {
+        s.h - 60.0
+    } else if tall {
+        s.h - 250.0
+    } else {
+        s.h - 116.0
+    };
     let wide = high * 9.0 / 16.0;
     let landed = spring(s.go(0.1, 1.0));
-    let x = if tall { s.w / 2.0 } else { s.w * 0.5 - 170.0 };
-    let y = if tall {
+    let x = if tall || hand.filming {
+        s.w / 2.0
+    } else {
+        s.w * 0.5 - 170.0
+    };
+    let y = if hand.filming {
+        s.h / 2.0
+    } else if tall {
         64.0 + high / 2.0
     } else {
         72.0 + high / 2.0
@@ -65,7 +77,24 @@ pub fn finale(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
                 hand.ask = Some(ask);
             }
         }
-        if pill(s, "again", "Watch it again", (bx, by + 60.0), 1.3, false) {
+        if pill(
+            s,
+            "video",
+            "Export video",
+            (bx - 108.0, by + 60.0),
+            1.2,
+            true,
+        ) {
+            hand.ask = Some(Ask::Video);
+        }
+        if pill(
+            s,
+            "again",
+            "Watch it again",
+            (bx + 120.0, by + 60.0),
+            1.3,
+            false,
+        ) {
             hand.ask = Some(Ask::Replay);
         }
         return;
@@ -88,10 +117,11 @@ pub fn finale(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         s.scene.dim(),
         0.9,
     );
-    if pill(s, "send", "Send to the chat", (bx, by - 36.0), 1.1, true) {
-        hand.ask = Some(Ask::Send);
+    if pill(s, "video", "Export video", (bx, by - 36.0), 1.1, true) {
+        hand.ask = Some(Ask::Video);
     }
     for (index, (name, label, ask)) in [
+        ("send", "Send picture to chat", Ask::Send),
         ("copy", "Copy picture", Ask::Copy),
         ("save", "Save picture…", Ask::Save),
         ("again", "Watch it again", Ask::Replay),

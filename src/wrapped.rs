@@ -330,6 +330,15 @@ pub const ENOUGH: usize = 50;
 /// just ended is the one to look back on. `None` when there is too little.
 /// The entries come oldest first.
 pub fn wrap(entries: &[Entry], zone: &TimeZone, now: i64) -> Option<Wrapped> {
+    wrap_year(entries, zone, now, None)
+}
+
+pub(crate) fn wrap_year(
+    entries: &[Entry],
+    zone: &TimeZone,
+    now: i64,
+    selected: Option<i16>,
+) -> Option<Wrapped> {
     let year_of = |at: i64| local(at, zone).date().year();
     let today = local(now, zone).date();
     let looking_back = today.year() - i16::from(today.month() == 1);
@@ -339,12 +348,19 @@ pub fn wrap(entries: &[Entry], zone: &TimeZone, now: i64) -> Option<Wrapped> {
         *years.entry(year_of(entry.at)).or_default() += 1;
     }
     let total: usize = years.values().sum();
-    let year = *years
-        .iter()
-        .rev()
-        .find(|(year, count)| **year <= looking_back && **count >= ENOUGH)
-        .or_else(|| years.iter().rev().find(|(_, count)| **count >= ENOUGH))?
-        .0;
+    let year = if let Some(year) = selected {
+        if years.get(&year).copied().unwrap_or_default() < ENOUGH {
+            return None;
+        }
+        year
+    } else {
+        *years
+            .iter()
+            .rev()
+            .find(|(year, count)| **year <= looking_back && **count >= ENOUGH)
+            .or_else(|| years.iter().rev().find(|(_, count)| **count >= ENOUGH))?
+            .0
+    };
     let within: Vec<&Entry> = entries
         .iter()
         .filter(|entry| year_of(entry.at) == year)

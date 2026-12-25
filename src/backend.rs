@@ -275,6 +275,12 @@ pub enum Command {
     },
     /// Custom: counts a chat for its "Wrapped"; a newer request ends an
     /// older one.
+    LoadWrappedYear {
+        request: u64,
+        chat: ChatId,
+        year: i16,
+        watching: std::sync::Weak<()>,
+    },
     WrapChat {
         request: u64,
         chat: ChatId,
@@ -1505,6 +1511,10 @@ pub enum Event {
     },
     /// Custom: a chat counted for its "Wrapped": nothing when it is too short
     /// to tell anything, or why it could not be.
+    WrappedProgress {
+        request: u64,
+        message: String,
+    },
     Wrapped {
         request: u64,
         result: Result<Option<std::sync::Arc<crate::wrapped::Wrapped>>, String>,

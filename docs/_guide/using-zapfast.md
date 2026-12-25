@@ -647,17 +647,27 @@ other. A chat of two leaves out what needs a group.
 
 It plays by itself. A click or the right arrow goes on, a click on the left or
 the left arrow goes back, **Space** holds a scene, and **Escape** leaves.
-People and awards open with a click. The last scene is a card with the main
-numbers: **Send to the chat** puts it into the message box, where you decide
-whether it goes, and it can be copied or saved as a picture.
+People and awards open with a click. The final card can be copied, saved or
+added to the chat as a picture.
 
-It covers this year, or in January the year before, and offers everything
-there is when the chat is older. Only messages saved on this computer count, so
-a chat whose older history was never fetched tells a shorter story. The numbers
-are worked out on this computer each time, from the encrypted archive; nothing
-is sent anywhere or written to disk. Forwarded messages do not count as their
-sender's words, and pasted code is nobody's favourite word. Locked chats have
-no Wrapped, and a chat needs at least 50 messages.
+**Load entire year** asks the linked phone for earlier messages in this chat
+until January 1 in your local time zone. Keep the phone online. Escape stops
+further requests. If the phone runs out of history or goes offline, Wrapped
+shows what was available and recalculates for the year on the cover. The
+all-time option uses everything already saved on this computer. January
+defaults to the previous year. Each year needs 50 messages. Locked chats
+have no Wrapped.
+
+Choose **Export video** on the cover or final card. The show plays from the
+start, including individual profiles, award podiums, the selected matchup
+and the final card. Keep the window open until the export finishes. Escape
+cancels it. **Save video…** saves a silent 720p MP4 of at most one minute. **Send to chat** adds
+it to the original conversation for review. Press Send to share it.
+
+The numbers are calculated locally. FFmpeg with libx264 encodes video locally.
+Temporary exports stay in the account cache until the next launch. Forwarded
+messages do not count as their sender's words, and pasted code is nobody's
+favourite word.
 
 With reduced motion switched on in the system, everything is in its place at
 once and nothing moves on by itself.

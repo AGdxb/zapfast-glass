@@ -3766,6 +3766,11 @@ pub enum Action {
     SetBubbleColor(Option<[u8; 3]>),
     /// Custom: opens a chat's "Wrapped".
     OpenWrapped(ChatId),
+    LoadWrappedYear(ChatId, i16),
+    StageWrappedVideo {
+        chat: ChatId,
+        path: PathBuf,
+    },
     /// Custom: saves the last card of a "Wrapped" where the reader says.
     SaveWrapped {
         image: std::sync::Arc<egui::ColorImage>,

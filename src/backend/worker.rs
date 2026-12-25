@@ -1512,6 +1512,8 @@ pub async fn run(
     worker.backfill_interactive();
     worker.adopt_broadcast_lists();
     worker.relocate_media();
+    // Video drafts are temporary, as are unsent composer attachments.
+    let _ = std::fs::remove_dir_all(worker.dirs.cache.join("wrapped-exports"));
     discard_attachment_staging(&worker.dirs.media_cache_dir());
     discard_attachment_staging(&worker.dirs.sticker_cache_dir());
     // Saved stickers are user data, but an interrupted download's staging
@@ -1521,6 +1523,8 @@ pub async fn run(
     worker.start_bot().await;
     let mut wa_events = wa_events;
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
+    let mut year_tick = tokio::time::interval(Duration::from_secs(2));
+    year_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     'commands: loop {
         let deadline = worker.sync_deadline;
         // Cloned before the select so its branches never borrow the worker: a live call is the only
@@ -1603,6 +1607,7 @@ pub async fn run(
                 worker.set_syncing(false);
                 worker.emit_chats();
             }
+            _ = year_tick.tick(), if worker.wrapping.loading() => worker.load_year_page(),
             _ = tick.tick() => {
                 worker.watch_link();
                 worker.reveal_unconfirmed_after_grace();
@@ -8248,7 +8253,7 @@ impl Worker {
     /// reader scrolling up does not run into the phone's rate limit. The
     /// chats to ask come from the queue `prefetch::State` keeps in memory.
     fn pump_prefetch(&mut self) {
-        if !self.status.is_connected() || !self.prefetch.on {
+        if self.wrapping.loading() || !self.status.is_connected() || !self.prefetch.on {
             return;
         }
         if self.prefetch.needs_chats() {
@@ -8609,7 +8614,13 @@ impl Worker {
                 include_media,
             } => self.begin_chat_export(request, chat, include_media).await,
             Command::CancelChatExport => self.stop_chat_export().await,
-            Command::WrapChat { request, chat } => self.wrap_chat(request, chat),
+            Command::LoadWrappedYear {
+                request,
+                chat,
+                year,
+                watching,
+            } => self.load_wrapped_year(request, chat, year, watching),
+            Command::WrapChat { request, chat } => self.wrap_chat(request, chat, None),
             Command::SaveWrapped { image, name } => self.save_wrapped(image, name),
             Command::ChatExportTarget {
                 request,
@@ -31582,6 +31593,33 @@ mod older_history_tests {
     fn prefetching(worker: &mut Worker) {
         worker.prefetch.configure(true, None);
         worker.prefetch.start_history(CHAT.to_owned());
+    }
+
+    #[tokio::test]
+    async fn wrapped_waits_for_history_then_recounts_and_can_cancel() {
+        let (mut worker, events, _, _) = receipt_tests::worker();
+        worker.apply_history(chat_removal_tests::history(CHAT, &[1_780_000_000]), false);
+        drain(&events);
+        asked(&mut worker, false, true, 1, Some("year"));
+        let alive = Arc::new(());
+        worker.load_wrapped_year(1, CHAT.into(), 2026, Arc::downgrade(&alive));
+        assert!(worker.wrapping.loading());
+        drop(alive);
+        worker.load_year_page();
+        assert!(!worker.wrapping.loading());
+        assert!(
+            !drain(&events)
+                .iter()
+                .any(|e| matches!(e, Event::WrappedProgress { .. }))
+        );
+        let alive = Arc::new(());
+        worker.load_wrapped_year(2, CHAT.into(), 2026, Arc::downgrade(&alive));
+        let filed =
+            worker.apply_history(chat_removal_tests::history(CHAT, &[1_750_000_000]), false);
+        worker.answer_older(filed, Some("year"));
+        worker.load_year_page();
+        assert!(!worker.wrapping.loading());
+        assert!(drain(&events).iter().any(|e| matches!(e,Event::WrappedProgress{request:2,message} if message.contains("January 1, 2026"))));
     }
 
     /// A background page fills the archive and nothing else: no page for the

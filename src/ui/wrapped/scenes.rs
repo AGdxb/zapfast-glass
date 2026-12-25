@@ -31,12 +31,15 @@ pub struct Hand {
     pub ask: Option<Ask>,
     /// The card alone is being photographed.
     pub posing: bool,
+    pub filming: bool,
     /// Where the card lies, in points.
     pub card: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
+    Year,
+    Video,
     Next,
     Whole(bool),
     Replay,
@@ -325,7 +328,27 @@ fn cover(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         s.scene.dim(),
         1.3,
     );
-    let y = below + 92.0;
+    if hand.posing {
+        return;
+    }
+    let y = (below + 90.0).min(s.h - 153.0);
+    let count = 1 + usize::from(about.report.year.is_some()) + usize::from(about.both);
+    let x = |i: usize| cx + (i as f32 - (count - 1) as f32 / 2.0) * 204.0;
+    if about.report.year.is_some()
+        && pill(s, "year", "Load entire year", (x(0), y + 68.0), 1.65, false)
+    {
+        hand.ask = Some(Ask::Year);
+    }
+    if pill(
+        s,
+        "video",
+        "Export video",
+        (x(count - 1), y + 68.0),
+        1.75,
+        false,
+    ) {
+        hand.ask = Some(Ask::Video);
+    }
     if pill(s, "start", "Let’s go", (cx, y), 1.5, true) {
         hand.ask = Some(Ask::Next);
     }
@@ -336,7 +359,7 @@ fn cover(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         } else {
             "Or all of it, ever"
         };
-        if pill(s, "whole", label, (cx, y + 66.0), 1.7, false) {
+        if pill(s, "whole", label, (x(count - 2), y + 68.0), 1.7, false) {
             hand.ask = Some(Ask::Whole(!whole));
         }
     }
@@ -975,7 +998,11 @@ fn people(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
     heading(
         s,
         "So who are you, really?",
-        "Tap anyone for the full file.",
+        if hand.posing {
+            ""
+        } else {
+            "Tap anyone for the full file."
+        },
         100.0,
     );
     let columns = match (s.tall(), shown) {
@@ -991,12 +1018,12 @@ fn people(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         let delay = 0.5 + 0.12 * index as f32;
         let landed = spring(s.go(delay, 0.9));
         let response = s.button(rect, ("person", index), &s.name(&person.who));
-        let hover = if hand.open.is_none() {
+        let hover = if !hand.posing && hand.open.is_none() {
             s.hover(&response)
         } else {
             0.0
         };
-        if response.clicked() && hand.open.is_none() {
+        if !hand.posing && response.clicked() && hand.open.is_none() {
             hand.open = Some((index, s.t));
         }
         let sway = (s.clock * 1.1 + index as f32 * 1.3).sin();
@@ -1639,7 +1666,11 @@ fn awards(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
     heading(
         s,
         "And the award goes to…",
-        "Tap one for the runners-up.",
+        if hand.posing {
+            ""
+        } else {
+            "Tap one for the runners-up."
+        },
         96.0,
     );
     let all = copy::given(about.report, if s.tall() { 10 } else { 12 });
@@ -1653,12 +1684,12 @@ fn awards(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         let landed = spring(s.go(0.45 + 0.06 * index as f32, 0.8));
         let (emoji, title, _) = copy::award(all[index].award);
         let response = s.button(rect, ("award", index), title);
-        let hover = if hand.open.is_none() {
+        let hover = if !hand.posing && hand.open.is_none() {
             s.hover(&response)
         } else {
             0.0
         };
-        if response.clicked() && hand.open.is_none() {
+        if !hand.posing && response.clicked() && hand.open.is_none() {
             hand.open = Some((index, s.t));
         }
         let color = mix(s.scene.tones[1], s.scene.pop, 0.10 + 0.55 * hover);
@@ -1855,7 +1886,7 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
             Color32::WHITE,
             0.5,
         );
-        if count > 2 {
+        if count > 2 && !hand.posing {
             for (step, icon, away) in [
                 (count - 1, Icon::ChevronLeft, -1.0),
                 (1, Icon::ChevronRight, 1.0),

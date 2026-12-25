@@ -161,6 +161,9 @@ pub fn open(app: &mut App, flag: &str) {
     let mut view = View::new(chat.to_owned(), 1);
     let wrapped = wrap(&entries, &jiff::tz::TimeZone::system(), now);
     view.counted(1, Ok(wrapped.map(Arc::new)));
+    if next == Some("video") {
+        view.preview_video();
+    }
     if let Some(slide) = next.and_then(|slide| slide.parse().ok()) {
         view.jump(slide, true);
         if parts.next().is_some() {
@@ -367,6 +370,38 @@ mod tests {
         seat.click(pos2(20.0, 700.0));
         assert!(!seat.app.wrapped.as_ref().unwrap().is_open());
         assert_eq!(seat.slide(), Some(7), "closing a file is no step back");
+    }
+
+    #[test]
+    fn wrapped_controls_and_video_draft() {
+        for size in [vec2(1180.0, 780.0), vec2(410.0, 820.0)] {
+            let mut seat = Seat::new("wrapped", size);
+            seat.frame(0.0, Vec::new());
+            seat.frame(1.2, Vec::new());
+            seat.frame(3.0, Vec::new());
+            let nodes = seat.frame(0.1, Vec::new());
+            for label in ["Load entire year", "Export video"] {
+                assert!(
+                    nodes.iter().any(|(text, p)| text == label
+                        && Rect::from_min_size(Pos2::ZERO, size).contains(*p)),
+                    "{label}"
+                );
+            }
+            let chat = seat.app.wrapped.as_ref().unwrap().chat.clone();
+            let path = std::path::PathBuf::from("Wrapped.mp4");
+            seat.app
+                .actions
+                .push(crate::model::Action::StageWrappedVideo {
+                    chat: chat.clone(),
+                    path: path.clone(),
+                });
+            seat.frame(0.1, Vec::new());
+            assert!(seat.app.wrapped.is_none());
+            assert_eq!(seat.app.open_chat.as_ref(), Some(&chat));
+            assert!(
+                matches!(seat.app.pending.as_slice(), [crate::app::Staged {item:crate::app::Pending::File(p),..}] if p == &path)
+            );
+        }
     }
 
     #[test]
