@@ -3654,7 +3654,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, below: f3
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
         speech: &app.speech,
-        speech_model: app.settings.speech_model,
+        speech_model: app.settings.active_speech_model(),
         // Whole-message exports are already formatted. Do not let the
         // text-selection annotator reinterpret them as drawn body text.
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
@@ -8684,7 +8684,7 @@ pub(crate) fn list_menu(
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
         speech: &app.speech,
-        speech_model: app.settings.speech_model,
+        speech_model: app.settings.active_speech_model(),
         account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
@@ -15543,7 +15543,7 @@ END:VCARD"
             voice_speed: app.settings.voice_speed,
             video: &app.video,
             speech: &app.speech,
-            speech_model: app.settings.speech_model,
+            speech_model: app.settings.active_speech_model(),
             account_receipts_off: false,
             copy_rows: Some(app.copy_rows.as_ref()),
             download_progress: None,

@@ -66,7 +66,11 @@ pub(super) fn show(
     let percent = view.speech.downloading(model);
     let mut own_line = false;
     if let Some((label, action)) = word(state.as_ref(), percent.is_some(), audio) {
-        let label = translate(label);
+        let label = translate(if view.speech.online && label == "Transcribe" {
+            "Transcribe with Groq"
+        } else {
+            label
+        });
         let font = theme::medium(11.5);
         let size = ui
             .painter()

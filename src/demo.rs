@@ -3125,6 +3125,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "settings" => app.page = Page::Settings,
             // Settings' Audio and video section, with a microphone picked
             // and a camera that is not plugged in now.
+            "settings-groq" => {
+                app.page = Page::Settings;
+                app.settings_search = "Groq".to_owned();
+                app.settings.groq_transcription = true;
+                app.speech.set_online(true);
+            }
             "settings-devices" => {
                 app.page = Page::Settings;
                 app.settings_search = "Audio and video".to_owned();

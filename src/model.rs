@@ -3793,6 +3793,7 @@ pub enum Action {
     /// Custom: the speech model to use; `None` takes the offer off the
     /// voice messages.
     SetSpeechModel(Option<crate::transcription::SpeechModel>),
+    SetGroqTranscription(bool),
     /// Custom: deletes this app's download of a speech model.
     DeleteSpeechModel(crate::transcription::SpeechModel),
     /// Asks for an image to use as the chat wallpaper.

@@ -621,7 +621,20 @@ writes out what is said below the player. The text can be selected like any
 message, and **Copy text** copies all of it. Nothing is played, and the sender
 is not told anything.
 
-It works on your own computer: neither the audio nor the text is sent anywhere.
+In **Settings → Chats**, turn on **Transcribe online with Groq** to use
+Whisper Large V3 Turbo. Select **Get free key**, create a key on the Groq
+Free plan and paste it into the masked field. Select **Save** to store it in
+the system keyring. The Free plan has usage limits and a 25 MB file limit.
+Keys from paid organizations may incur charges. **Remove** deletes the stored
+key from this device.
+
+**Transcribe with Groq** sends the selected audio file to Groq over HTTPS.
+ZapFast uses a generic filename and includes no chat history. The original file
+may include metadata. Online mode never falls back to a local model. Turning
+it off restores the previous local setting and cancels queued uploads. A
+request already sent cannot be recalled.
+
+By default, transcription runs locally and the audio stays on your computer.
 The first time, ZapFast asks before it downloads a speech model of about half a
 gigabyte; **Cancel** stops the download, and asking again carries on from there.
 After that it works offline. Two models are on offer in Settings > Chats >
