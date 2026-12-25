@@ -9,7 +9,7 @@ use super::copy;
 use super::gl::{Bubble, Tail};
 use super::stage::{Scene, Stage, ease, noise, on, spring, thousands};
 use crate::theme::Icon;
-use crate::wrapped::{Person, Report, Who};
+use crate::wrapped::{Person, Report, Who, YearState};
 
 /// What a show is about.
 pub struct Subject<'a> {
@@ -20,6 +20,8 @@ pub struct Subject<'a> {
     pub group: bool,
     /// Whether there is more than the year to look at.
     pub both: bool,
+    /// Whether the year is all here; `None` over all the years.
+    pub load: Option<Year>,
 }
 
 /// What clicks have chosen, and what a scene asks of the show.
@@ -38,7 +40,9 @@ pub struct Hand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
-    Year,
+    /// The rest of this year, from the phone.
+    LoadYear(i16),
+    StopYear,
     Video,
     Next,
     Whole(bool),
@@ -331,27 +335,24 @@ fn cover(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
     if hand.posing {
         return;
     }
-    let y = (below + 90.0).min(s.h - 153.0);
-    let count = 1 + usize::from(about.report.year.is_some()) + usize::from(about.both);
-    let x = |i: usize| cx + (i as f32 - (count - 1) as f32 / 2.0) * 204.0;
-    if about.report.year.is_some()
-        && pill(s, "year", "Load entire year", (x(0), y + 68.0), 1.65, false)
-    {
-        hand.ask = Some(Ask::Year);
-    }
-    if pill(
-        s,
-        "video",
-        "Export video",
-        (x(count - 1), y + 68.0),
-        1.75,
-        false,
-    ) {
-        hand.ask = Some(Ask::Video);
-    }
+    let y = (below + 90.0).min(s.h - 176.0);
     if pill(s, "start", "Let’s go", (cx, y), 1.5, true) {
         hand.ask = Some(Ask::Next);
     }
+    // Beside each other below it, whichever there are.
+    let load = about.load.filter(|load| *load != Year::Whole);
+    let count = 1 + usize::from(load.is_some()) + usize::from(about.both);
+    let mut x = cx - (count - 1) as f32 / 2.0 * 204.0;
+    if let Some(load) = &load {
+        if let Some(ask) = year(s, load, (x, y + 68.0), 1.65) {
+            hand.ask = Some(ask);
+        }
+        x += 204.0;
+    }
+    if pill(s, "video", "Make a video", (x, y + 68.0), 1.7, false) {
+        hand.ask = Some(Ask::Video);
+    }
+    x += 204.0;
     if about.both {
         let whole = about.report.year.is_none();
         let label = if whole {
@@ -359,8 +360,67 @@ fn cover(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         } else {
             "Or all of it, ever"
         };
-        if pill(s, "whole", label, (x(count - 2), y + 68.0), 1.7, false) {
+        if pill(s, "whole", label, (x, y + 68.0), 1.75, false) {
             hand.ask = Some(Ask::Whole(!whole));
+        }
+    }
+}
+
+/// How much of the year is here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Year {
+    Whole,
+    /// The phone may have more of it.
+    Partial(i16),
+    Loading(i16, YearState),
+}
+
+/// The button that fetches the rest of a year, or stops that, and how it is
+/// going. Returns what a click on it asks for.
+pub fn year(s: &mut Stage<'_>, load: &Year, (x, y): (f32, f32), delay: f32) -> Option<Ask> {
+    match *load {
+        Year::Whole => None,
+        Year::Partial(year) => {
+            pill(s, "year", "Load entire year", (x, y), delay, false).then_some(Ask::LoadYear(year))
+        }
+        Year::Loading(year, state) => {
+            // On a plate: things float about behind it.
+            let lines = copy::loading(year, state);
+            let font = s.small(16.0);
+            let wide = lines
+                .iter()
+                .map(|line| {
+                    let galley =
+                        s.ui.painter()
+                            .layout_no_wrap(line.clone(), font.clone(), s.scene.ink);
+                    galley.size().x / s.unit
+                })
+                .fold(0.0, f32::max);
+            let shown = ease(s.go(delay, 0.6));
+            let plate = s.rect(
+                (s.w / 2.0, s.h - 50.0),
+                ((wide + 56.0).min(s.w - 20.0), 68.0),
+            );
+            s.ui.painter().rect_filled(
+                plate,
+                CornerRadius::same((22.0 * s.unit).min(255.0) as u8),
+                s.scene.tones[2].gamma_multiply(shown),
+            );
+            for (line, (y, ink)) in lines
+                .iter()
+                .zip([(-62.0, s.scene.ink), (-38.0, s.scene.dim())])
+            {
+                s.say(
+                    line,
+                    (s.w / 2.0, s.h + y),
+                    Align2::CENTER_CENTER,
+                    font.clone(),
+                    s.w,
+                    ink,
+                    delay,
+                );
+            }
+            pill(s, "year", "Stop loading", (x, y), delay, false).then_some(Ask::StopYear)
         }
     }
 }
@@ -601,15 +661,19 @@ fn months(s: &mut Stage<'_>, about: &Subject<'_>) {
 
 fn clock(s: &mut Stage<'_>, about: &Subject<'_>) {
     let report = about.report;
-    let tall = s.tall();
+    let (tall, more) = (s.tall(), s.room());
     let center = if tall {
-        (s.w / 2.0, 292.0)
+        (s.w / 2.0, 292.0 + 100.0 * more)
     } else {
         (s.w * 0.30, s.h * 0.535)
     };
     let peak = report.peak_hour();
     let most = report.hours[peak].max(1) as f32;
-    let (inner, reach) = if tall { (92.0, 112.0) } else { (132.0, 158.0) };
+    let (inner, reach) = if tall {
+        (92.0 + 36.0 * more, 112.0 + 38.0 * more)
+    } else {
+        (132.0, 158.0)
+    };
     let hub = s.at(center.0, center.1);
     let turning = (1.0 - ease(s.go(0.1, 1.4))) * -0.9;
     let rays = (0..24)
@@ -652,7 +716,12 @@ fn clock(s: &mut Stage<'_>, about: &Subject<'_>) {
     }
     let facts = copy::clock(report);
     let (x, mut y, anchor, width) = if tall {
-        (s.w / 2.0, 520.0, Align2::CENTER_TOP, s.w * 0.86)
+        (
+            s.w / 2.0,
+            520.0 + 210.0 * more,
+            Align2::CENTER_TOP,
+            s.w * 0.86,
+        )
     } else {
         (s.w * 0.575, s.h * 0.25, Align2::LEFT_TOP, s.w * 0.39)
     };
@@ -671,13 +740,17 @@ fn clock(s: &mut Stage<'_>, about: &Subject<'_>) {
         &hour,
         (x, y),
         anchor,
-        if tall { 84.0 } else { 136.0 },
+        if tall { 84.0 + 30.0 * more } else { 136.0 },
         width * 1.3,
         s.scene.pop,
         0.6,
     );
     y += big.height() / s.unit + 12.0;
-    for (index, fact) in facts.iter().enumerate().take(if tall { 1 } else { 3 }) {
+    for (index, fact) in facts
+        .iter()
+        .enumerate()
+        .take(if tall && more < 0.9 { 1 } else { 3 })
+    {
         let line = s.say(
             fact,
             (x, y),
@@ -693,13 +766,13 @@ fn clock(s: &mut Stage<'_>, about: &Subject<'_>) {
 
 fn streak(s: &mut Stage<'_>, about: &Subject<'_>) {
     let report = about.report;
-    let cx = s.w / 2.0;
+    let (cx, more) = (s.w / 2.0, s.room());
     let run = report.streak;
     let days = counted(run.days, s.go(0.2, 1.4)).to_string();
-    let size = 190.0;
+    let size = 190.0 + 50.0 * more;
     s.title(
         &days,
-        (cx, 158.0),
+        (cx, 158.0 + 130.0 * more),
         Align2::CENTER_CENTER,
         size,
         s.w,
@@ -708,7 +781,7 @@ fn streak(s: &mut Stage<'_>, about: &Subject<'_>) {
     );
     s.title(
         "days in a row",
-        (cx, 276.0),
+        (cx, 276.0 + 160.0 * more),
         Align2::CENTER_CENTER,
         54.0,
         s.w,
@@ -717,7 +790,7 @@ fn streak(s: &mut Stage<'_>, about: &Subject<'_>) {
     );
     s.say(
         &copy::streak(report),
-        (cx, 318.0),
+        (cx, 318.0 + 165.0 * more),
         Align2::CENTER_TOP,
         s.small(21.0),
         s.w * 0.75,
@@ -728,7 +801,10 @@ fn streak(s: &mut Stage<'_>, about: &Subject<'_>) {
     let all = &report.weeks[report.weeks.len().saturating_sub(53)..];
     let columns = all.len().max(1) as f32;
     let cell = (s.w * 0.88 / columns).min(34.0);
-    let (left, top) = (cx - columns * cell / 2.0, s.h - 46.0 - 7.0 * cell);
+    let (left, top) = (
+        cx - columns * cell / 2.0,
+        s.h - 46.0 - 90.0 * more - 7.0 * cell,
+    );
     let most = report.days.values().copied().max().unwrap_or(1).max(1) as f32;
     let gap = (cell * 0.14).max(1.0);
     let painter = s.ui.painter();
@@ -767,7 +843,9 @@ fn streak(s: &mut Stage<'_>, about: &Subject<'_>) {
 fn records(s: &mut Stage<'_>, about: &Subject<'_>) {
     heading(s, "The record book", "", 92.0);
     let records = copy::records(about.report, &|who| s.name(who));
-    let slot = ((s.h - 168.0) / records.len().max(1) as f32).min(140.0);
+    let more = s.room();
+    let slot = ((s.h - 168.0) / records.len().max(1) as f32).min(140.0 + 75.0 * more);
+    let top = 158.0 + (s.h - 168.0 - slot * records.len() as f32) * 0.4 * more;
     let wide = (s.w * 0.86).min(880.0);
     let (left, right) = ((s.w - wide) / 2.0, (s.w + wide) / 2.0);
     let mut bubbles = Vec::new();
@@ -782,7 +860,7 @@ fn records(s: &mut Stage<'_>, about: &Subject<'_>) {
         let open = spring(s.go(start + 0.55, 0.75));
         let full = (wide * if s.tall() { 0.94 } else { 0.66 }, slot - 16.0);
         let size = (92.0 + (full.0 - 92.0) * open, 56.0 + (full.1 - 56.0) * open);
-        let middle = 158.0 + slot * (index as f32 + 0.5);
+        let middle = top + slot * (index as f32 + 0.5);
         let x = if mine {
             right - size.0 / 2.0
         } else {
@@ -821,7 +899,7 @@ fn records(s: &mut Stage<'_>, about: &Subject<'_>) {
             record.label,
             (edge, middle - full.1 * 0.30),
             Align2::LEFT_CENTER,
-            s.small(16.0),
+            s.small(16.0 + 4.0 * more),
             full.0,
             ink.gamma_multiply(0.75),
             start + 0.75,
@@ -830,7 +908,7 @@ fn records(s: &mut Stage<'_>, about: &Subject<'_>) {
             &record.value,
             (edge, middle + 1.0),
             Align2::LEFT_CENTER,
-            s.fit(&record.value, 40.0, full.0 - 60.0),
+            s.fit(&record.value, 40.0 + 16.0 * more, full.0 - 60.0),
             full.0,
             ink,
             start + 0.8,
@@ -840,7 +918,7 @@ fn records(s: &mut Stage<'_>, about: &Subject<'_>) {
             &record.detail,
             (edge, middle + full.1 * 0.32),
             Align2::LEFT_CENTER,
-            s.small(16.0),
+            s.small(16.0 + 3.0 * more),
             full.0 - 50.0,
             ink.gamma_multiply(0.85),
             start + 1.0,
@@ -855,7 +933,8 @@ fn ranking(s: &mut Stage<'_>, about: &Subject<'_>) {
     let first = &people[0];
     let span = (s.w * 0.88).min(980.0);
     let left = (s.w - span) / 2.0;
-    let slot = ((s.h - 246.0) / shown as f32).min(if shown <= 3 { 122.0 } else { 86.0 });
+    let slot =
+        ((s.h - 246.0) / shown as f32).min(if shown <= 3 { 122.0 } else { 86.0 } + 28.0 * s.room());
     let (from, room) = (left + slot + 8.0, span - slot - 8.0 - 128.0);
     let most = first.messages.max(1) as f32;
     let start = 208.0 + (s.h - 246.0 - slot * shown as f32) * 0.42;
@@ -1431,7 +1510,8 @@ fn catchphrases(s: &mut Stage<'_>, about: &Subject<'_>) {
         .filter_map(|person| Some((person, person.signature.first()?)))
         .take(5)
         .collect();
-    let slot = ((s.h - 208.0) / said.len() as f32).min(106.0);
+    let (tall, more) = (s.tall(), s.room());
+    let slot = ((s.h - 208.0) / said.len() as f32).min(106.0 + 50.0 * more);
     let wide = (s.w * 0.88).min(820.0);
     let (left, right) = ((s.w - wide) / 2.0, (s.w + wide) / 2.0);
     let top = 188.0 + (s.h - 208.0 - slot * said.len() as f32) / 2.0;
@@ -1450,7 +1530,7 @@ fn catchphrases(s: &mut Stage<'_>, about: &Subject<'_>) {
                 / s.unit;
         let long = text + 58.0;
         let y = top + slot * (index as f32 + 0.5);
-        let face = slot * 0.66;
+        let face = slot * if tall { 0.56 } else { 0.66 };
         let x = if mine {
             right - face - 20.0 - long / 2.0
         } else {
@@ -1461,10 +1541,10 @@ fn catchphrases(s: &mut Stage<'_>, about: &Subject<'_>) {
         bubbles.push(
             Bubble::new(
                 s.at(x, y),
-                vec2(long, slot * 0.72) * s.unit * landed.max(0.01),
+                vec2(long, slot * if tall { 0.56 } else { 0.72 }) * s.unit * landed.max(0.01),
                 color,
             )
-            .radius(slot * 0.30 * s.unit)
+            .radius(slot * if tall { 0.24 } else { 0.30 } * s.unit)
             .tail(if mine { Tail::Right } else { Tail::Left }),
         );
         texts.push((
@@ -1486,6 +1566,24 @@ fn catchphrases(s: &mut Stage<'_>, about: &Subject<'_>) {
             left + face / 2.0
         };
         s.face_of(&person.who, s.at(at, y), face, s.go(start - 0.1, 0.3));
+        if tall {
+            // Under the bubble, where there is room for a whole line.
+            let (edge, anchor) = if mine {
+                (right - face - 24.0, Align2::RIGHT_CENTER)
+            } else {
+                (left + face + 24.0, Align2::LEFT_CENTER)
+            };
+            s.say(
+                &format!("{}: {}", s.name(&person.who), copy::times(signature)),
+                (edge, y + slot * 0.28 + 20.0),
+                anchor,
+                s.small(17.0),
+                wide - face - 24.0,
+                s.scene.dim(),
+                start + 0.4,
+            );
+            continue;
+        }
         let beside = if mine {
             x - long / 2.0 - 26.0
         } else {
@@ -1841,7 +1939,8 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         .map(|index| index.min(count - 1));
     let sides = [&people[a], &people[b]];
     let colors = sides.map(|person| s.color(&person.who));
-    let cx = s.w / 2.0;
+    let (cx, more) = (s.w / 2.0, s.room());
+    let down = 70.0 * more;
     // Two halves that slam together along a slant.
     let shut = spring(s.go(0.05, 0.8));
     let slant = 70.0;
@@ -1869,17 +1968,17 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         let x = ends[side];
         let from = if side == 0 { -1.0 } else { 1.0 };
         let landed = ease(s.go(0.35, 0.7));
-        let face = if s.tall() { 112.0 } else { 150.0 };
+        let face = if s.tall() { 112.0 + 28.0 * more } else { 150.0 };
         s.face_of(
             &person.who,
-            s.at(x + from * (1.0 - landed) * 300.0, 178.0),
+            s.at(x + from * (1.0 - landed) * 300.0, 178.0 + down),
             face,
             landed,
         );
         let name = s.name(&person.who);
         s.title(
             &name,
-            (x, 288.0),
+            (x, 288.0 + 1.3 * down),
             Align2::CENTER_CENTER,
             s.fit(&name, 38.0, s.w * 0.29),
             s.w * 0.5,
@@ -1891,7 +1990,7 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
                 (count - 1, Icon::ChevronLeft, -1.0),
                 (1, Icon::ChevronRight, 1.0),
             ] {
-                let rect = s.rect((x + away * (face / 2.0 + 34.0), 178.0), (44.0, 44.0));
+                let rect = s.rect((x + away * (face / 2.0 + 34.0), 178.0 + down), (44.0, 44.0));
                 let response = s.button(
                     rect,
                     ("rival", side, step),
@@ -1920,11 +2019,12 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         }
     }
     let duels = copy::duels(sides[0], sides[1]);
-    let slot = ((s.h - 356.0) / duels.len() as f32).min(56.0);
+    let top = 344.0 + 1.6 * down;
+    let slot = ((s.h - top - 12.0) / duels.len() as f32).min(56.0 + 26.0 * more);
     let mut score = [0, 0];
     let mut labels = Vec::new();
     for (index, duel) in duels.iter().enumerate() {
-        let y = 344.0 + slot * (index as f32 + 0.5);
+        let y = top + slot * (index as f32 + 0.5);
         let delay = 0.9 + 0.22 * index as f32;
         for side in 0..2 {
             score[side] += u32::from(duel.winner == Some(side));
@@ -1956,13 +2056,13 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
             let up = spring(s.go(*delay, 0.6));
             Bubble::new(
                 s.at(cx, *y),
-                vec2(196.0, slot * 0.72) * s.unit * up.max(0.01),
+                vec2(196.0, slot.min(56.0) * 0.72) * s.unit * up.max(0.01),
                 rgb(0x24133f),
             )
         })
         .chain(std::iter::once(
             Bubble::new(
-                s.at(cx, 178.0),
+                s.at(cx, 178.0 + down),
                 vec2(118.0, 92.0) * s.unit * spring(s.go(0.6, 0.8)).max(0.01),
                 rgb(0x24133f),
             )
@@ -1988,7 +2088,7 @@ fn versus(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
     };
     s.put(
         &middle,
-        s.at(cx, 178.0),
+        s.at(cx, 178.0 + down),
         Align2::CENTER_CENTER,
         s.face(if done < 1.0 { 44.0 } else { 38.0 }),
         s.scene.pop.gamma_multiply(s.go(0.8, 0.2)),

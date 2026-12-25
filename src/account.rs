@@ -42,6 +42,8 @@ pub struct Account {
     /// The warning on screen that this account's phone does not answer. Every
     /// account shares one toast, taken back once none has it up.
     pub phone_silent: Option<String>,
+    /// Custom: a chat's year on its way from the phone, for its "Wrapped".
+    pub year_load: Option<crate::wrapped::YearLoad>,
     pub chats: Vec<Chat>,
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
@@ -260,6 +262,7 @@ impl Account {
             me_about: None,
             link_previews_disabled: false,
             phone_silent: None,
+            year_load: None,
             chats: Vec::new(),
             contacts: HashMap::new(),
             conversations: HashMap::new(),

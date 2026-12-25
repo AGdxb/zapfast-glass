@@ -144,6 +144,16 @@ impl Stage<'_> {
         self.w < 860.0
     }
 
+    /// How much of a phone's height there is to fill, from 0 in a window as
+    /// high as it is wide to 1.
+    pub fn room(&self) -> f32 {
+        if self.tall() {
+            ((self.h - 700.0) / 400.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     /// The show's own heavy face.
     pub fn face(&self, size: f32) -> FontId {
         theme::wrapped(size * self.unit)
@@ -156,14 +166,17 @@ impl Stage<'_> {
 
     /// The largest size up to `size` at which `text` is no wider than `width`.
     pub fn fit(&self, text: &str, size: f32, width: f32) -> f32 {
+        // Measured small: every letter measured is drawn and kept, and large
+        // ones by the hundred fill the memory.
+        const SMALL: f32 = 20.0;
         let wide = self
             .ui
             .painter()
-            .layout_no_wrap(text.to_owned(), self.face(100.0), Color32::WHITE)
+            .layout_no_wrap(text.to_owned(), self.face(SMALL), Color32::WHITE)
             .size()
             .x
             / self.unit;
-        size.min(width / wide.max(1.0) * 100.0)
+        size.min(width / wide.max(0.2) * SMALL)
     }
 
     fn lay(

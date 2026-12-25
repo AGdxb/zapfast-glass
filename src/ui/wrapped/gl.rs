@@ -115,6 +115,10 @@ fn callback(
         rect,
         callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
             let gl = painter.gl();
+            for mut camera in STRUCK.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
+                // SAFETY: called on the painting thread with its context current.
+                unsafe { camera.strike(gl) };
+            }
             let mut kept = PAINTER.lock().unwrap_or_else(|p| p.into_inner());
             // A window made anew has a context of its own.
             if kept
@@ -132,6 +136,16 @@ fn callback(
 }
 
 static PAINTER: Mutex<Option<(Arc<glow::Context>, Option<Painter>)>> = Mutex::new(None);
+
+/// Cameras nobody films with any more. Only the painting thread can give them
+/// back to the graphics card, so the next callback does.
+static STRUCK: Mutex<Vec<super::video::Camera>> = Mutex::new(Vec::new());
+
+/// Has `camera` given back.
+pub(super) fn strike(camera: super::video::Camera) {
+    let mut struck = STRUCK.lock().unwrap_or_else(|p| p.into_inner());
+    struck.push(camera);
+}
 
 struct Painter {
     ground: Program<9>,

@@ -7,6 +7,7 @@
 
 mod card;
 mod copy;
+mod encode;
 mod gl;
 mod scenes;
 mod stage;
@@ -21,7 +22,8 @@ use crate::model::{Action, ChatId, ChatKind};
 use crate::theme::{self, Icon};
 use crate::wrapped::{ME, Report, Wrapped};
 use gl::{Bubble, Ground, Tail, Tones};
-use scenes::{Ask, Hand, Slide, Subject};
+use scenes::{Ask, Hand, Slide, Subject, Year};
+pub use stage::thousands;
 use stage::{COLORS, Cast, Member, Stage, ease};
 
 /// How long the messages are at least counted: less would only flicker.
@@ -41,8 +43,6 @@ pub struct View {
     pub chat: ChatId,
     request: u64,
     phase: Phase,
-    watching: Arc<()>,
-    message: Option<String>,
     movie: Option<video::Movie>,
     cast: Cast,
     /// Show everything instead of the year.
@@ -78,8 +78,6 @@ impl View {
             chat,
             request,
             phase: Phase::Counting,
-            watching: Arc::new(()),
-            message: None,
             movie: None,
             cast: Cast::new(),
             whole: false,
@@ -97,13 +95,10 @@ impl View {
         }
     }
 
-    pub(crate) fn watching(&self) -> std::sync::Weak<()> {
-        Arc::downgrade(&self.watching)
-    }
-    pub(crate) fn progress(&mut self, request: u64, message: String) {
-        if self.request == request {
-            self.message = Some(message);
-        }
+    /// Whether nobody has started watching: it counts still, has nothing to
+    /// show, or is on its cover.
+    pub fn at_the_start(&self) -> bool {
+        self.slide == 0 && !self.whole && self.movie.is_none()
     }
 
     /// Takes the worker's answer, if it is to this show's question.
@@ -111,9 +106,7 @@ impl View {
         if request == self.request {
             self.phase = match result {
                 Ok(Some(wrapped)) => Phase::Ready(wrapped),
-                Ok(None) => {
-                    Phase::Nothing("Wrapped needs at least 50 messages in one year.".into())
-                }
+                Ok(None) => Phase::Nothing("It takes at least 50 messages in one year.".into()),
                 Err(error) => Phase::Nothing(error),
             };
         }
@@ -206,6 +199,15 @@ fn cast(app: &mut App, report: &Report) -> Cast {
         .collect()
 }
 
+/// What the cover says about the rest of `year` in `chat`.
+fn year_of(app: &App, chat: &str, year: i16, complete: bool) -> Year {
+    match &app.year_load {
+        Some(load) if load.chat == chat && load.year == year => Year::Loading(year, load.state),
+        _ if complete => Year::Whole,
+        _ => Year::Partial(year),
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(mut view) = app.wrapped.take() else {
         return;
@@ -256,28 +258,26 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
         if matches!(view.phase, Phase::Nothing(_)) {
             let today = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
             let year = today.year() - i16::from(today.month() == 1);
-            let rect = Rect::from_center_size(
-                screen.center() + vec2(0.0, 130.0 * unit),
-                vec2(254.0, 46.0) * unit,
-            );
-            let response = ui
-                .interact(rect, egui::Id::unique("wrapped-load-empty"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.painter().rect_filled(
-                rect,
-                23.0 * unit,
-                Color32::from_white_alpha(if response.hovered() { 70 } else { 40 }),
-            );
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Load entire year",
-                theme::semibold(19.0 * unit),
-                Color32::WHITE,
-            );
-            if response.clicked() {
-                app.actions
-                    .push(Action::LoadWrappedYear(view.chat.clone(), year));
+            let mut stage = Stage {
+                ui,
+                palette: &palette,
+                cast: &view.cast,
+                scene: Slide::Cover.scene(),
+                screen,
+                unit,
+                w: screen.width() / unit,
+                h: screen.height() / unit,
+                t: 60.0,
+                clock,
+            };
+            let place = (stage.w / 2.0, stage.h / 2.0 + 96.0);
+            let load = year_of(app, &view.chat, year, false);
+            match scenes::year(&mut stage, &load, place, 0.0) {
+                Some(Ask::LoadYear(year)) => {
+                    app.actions.push(Action::LoadYear(view.chat.clone(), year));
+                }
+                Some(_) => app.actions.push(Action::StopYear),
+                None => {}
             }
         }
         crate::motion::request_frame(&ctx);
@@ -323,9 +323,12 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
         picture: picture.as_deref(),
         group: chat.kind == ChatKind::Group,
         both: wrapped.all.is_some(),
+        load: report
+            .year
+            .map(|year| year_of(app, &view.chat, year, wrapped.complete)),
     };
     if let Some(movie) = &mut view.movie {
-        match movie.draw(ui, app, &about, &view.cast) {
+        match movie.show(ui, app, &about, &view.cast) {
             Ok(true) => {}
             Ok(false) => view.movie = None,
             Err(why) => {
@@ -368,20 +371,6 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
         view.hand.posing = view.pose.is_some();
         was_open = view.hand.open.is_some();
         slide.play(&mut stage, &about, &mut view.hand);
-        if slide == Slide::Cover
-            && !view.whole
-            && let Some(message) = view.message.as_deref()
-        {
-            stage.say(
-                message,
-                (stage.w / 2.0, stage.h - 26.0),
-                egui::Align2::CENTER_CENTER,
-                stage.small(16.0),
-                stage.w * 0.94,
-                Color32::WHITE,
-                0.2,
-            );
-        }
     }
     if view.pose.is_some() {
         photograph(view, app, &ctx, &title);
@@ -451,12 +440,10 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
             ));
             ctx.request_repaint();
         }
-        Some(Ask::Year) => {
-            if let Some(year) = report.year {
-                app.actions
-                    .push(Action::LoadWrappedYear(view.chat.clone(), year));
-            }
+        Some(Ask::LoadYear(year)) => {
+            app.actions.push(Action::LoadYear(view.chat.clone(), year));
         }
+        Some(Ask::StopYear) => app.actions.push(Action::StopYear),
         Some(Ask::Next) => {
             forward = true;
             view.from = ctx.input(|input| input.pointer.latest_pos());
@@ -525,9 +512,6 @@ fn waiting(view: &View, ui: &mut egui::Ui, screen: Rect, unit: f32, clock: f32) 
     if let Phase::Nothing(why) = &view.phase {
         text("Nothing to unwrap", -60.0, theme::wrapped(44.0 * unit));
         text(why, 10.0, theme::semibold(20.0 * unit));
-        if let Some(message) = &view.message {
-            text(message, 70.0, theme::semibold(16.0 * unit));
-        }
         return;
     }
     let shown = stage::spring(clock / 0.7);
@@ -556,16 +540,7 @@ fn waiting(view: &View, ui: &mut egui::Ui, screen: Rect, unit: f32, clock: f32) 
         })
         .collect();
     ui.painter().add(gl::bubbles(screen, dots));
-    if let Some(message) = &view.message {
-        text(message, 62.0, theme::semibold(23.0 * unit));
-        text(
-            "Keep your phone online. Esc to cancel.",
-            110.0,
-            theme::semibold(16.0 * unit),
-        );
-    } else {
-        text("Reading the receipts…", 62.0, theme::wrapped(30.0 * unit));
-    }
+    text("Reading the receipts…", 62.0, theme::wrapped(30.0 * unit));
 }
 
 /// The row of dashes along the top.
@@ -671,7 +646,8 @@ fn photograph(view: &mut View, app: &mut App, ctx: &egui::Context, title: &str) 
                 image: Arc::new(image),
             });
         }
-        Ask::Next | Ask::Replay | Ask::Whole(_) | Ask::Video | Ask::Year => {}
+        Ask::Next | Ask::Replay | Ask::Whole(_) | Ask::Video | Ask::LoadYear(_) | Ask::StopYear => {
+        }
     }
 }
 

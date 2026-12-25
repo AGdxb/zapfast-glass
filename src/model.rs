@@ -3766,7 +3766,11 @@ pub enum Action {
     SetBubbleColor(Option<[u8; 3]>),
     /// Custom: opens a chat's "Wrapped".
     OpenWrapped(ChatId),
-    LoadWrappedYear(ChatId, i16),
+    /// Custom: fetches the rest of a chat's year from the phone.
+    LoadYear(ChatId, i16),
+    /// Custom: ends that; what came stays.
+    StopYear,
+    /// Custom: puts a "Wrapped" video into its chat's message box.
     StageWrappedVideo {
         chat: ChatId,
         path: PathBuf,
@@ -3793,7 +3797,10 @@ pub enum Action {
     /// Custom: the speech model to use; `None` takes the offer off the
     /// voice messages.
     SetSpeechModel(Option<crate::transcription::SpeechModel>),
-    SetGroqTranscription(bool),
+    /// Custom: transcribe with Groq from now on, until a model is chosen.
+    TranscribeOnline,
+    /// Custom: saves the key for that, or removes it.
+    SetGroqKey(Option<crate::transcription::Key>),
     /// Custom: deletes this app's download of a speech model.
     DeleteSpeechModel(crate::transcription::SpeechModel),
     /// Asks for an image to use as the chat wallpaper.

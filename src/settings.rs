@@ -475,7 +475,12 @@ pub struct Settings {
     /// Custom: the model that turns voice messages into text, or `None` for
     /// no such offer.
     pub speech_model: Option<crate::transcription::SpeechModel>,
+    /// Custom: send the voice messages somebody transcribes to Groq instead,
+    /// with their own key. `speech_model` keeps what was chosen before.
     pub groq_transcription: bool,
+    /// Custom: whether the system keyring has that key, so that nobody is
+    /// asked to open it just to be told.
+    pub groq_key_saved: bool,
     /// Custom: the colour of your own bubbles in the Messages style, and of
     /// the accent that goes with them, as red, green and blue. `None` is
     /// WhatsApp's green.
@@ -690,8 +695,9 @@ impl DevicePreferences {
 }
 
 impl Settings {
+    /// Custom: the model voice messages are transcribed with, if they are.
+    /// Online it only stands for one: none is loaded.
     pub(crate) fn active_speech_model(&self) -> Option<crate::transcription::SpeechModel> {
-        // The online queue never loads this model. Preserve the local choice, including Off.
         if self.groq_transcription {
             Some(Default::default())
         } else {
@@ -724,6 +730,7 @@ impl Default for Settings {
             glass_reply_preview: true,
             speech_model: Some(crate::transcription::SpeechModel::default()),
             groq_transcription: false,
+            groq_key_saved: false,
             bubble_color: None,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,

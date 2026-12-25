@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 
 use super::Archive;
@@ -37,6 +37,55 @@ struct Answered {
 }
 
 impl Archive {
+    /// How many messages `chat` has from `from` on.
+    pub(crate) fn count_since(&self, chat: &str, from: i64) -> anyhow::Result<usize> {
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM messages WHERE chat = ?1 AND timestamp >= ?2",
+            params![chat, from],
+            |row| row.get(0),
+        )?;
+        Ok(count.try_into()?)
+    }
+
+    /// When the longest silences of `chat` that ended after `from` began,
+    /// longest first: at most `most`, none shorter than `least` seconds.
+    pub(crate) fn silences(
+        &self,
+        chat: &str,
+        from: i64,
+        least: i64,
+        most: usize,
+    ) -> anyhow::Result<Vec<i64>> {
+        let mut query = self.connection.prepare(
+            "SELECT began FROM (
+                 SELECT timestamp, LAG(timestamp) OVER (ORDER BY timestamp) AS began
+                 FROM messages WHERE chat = ?1 AND id NOT LIKE 'zapfast-%')
+             WHERE timestamp >= ?2 AND timestamp - began >= ?3
+             ORDER BY timestamp - began DESC LIMIT ?4",
+        )?;
+        let rows = query.query_map(params![chat, from, least, most as i64], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The first message of `chat` later than `at`: its id, whether it is
+    /// this account's, and its time.
+    pub(crate) fn first_after(
+        &self,
+        chat: &str,
+        at: i64,
+    ) -> anyhow::Result<Option<(String, bool, i64)>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id, from_me, timestamp FROM messages
+                 WHERE chat = ?1 AND timestamp > ?2 AND id NOT LIKE 'zapfast-%'
+                 ORDER BY timestamp, COALESCE(history_order, 9223372036854775807), rowid LIMIT 1",
+                params![chat, at],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?)
+    }
+
     /// Every message of `chat`, oldest first, reduced to what is counted.
     /// `me` lists this account's own ids. `None` when `cancelled`.
     pub(crate) fn wrapped_entries(

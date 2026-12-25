@@ -80,7 +80,7 @@ pub fn finale(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         if pill(
             s,
             "video",
-            "Export video",
+            "Make a video",
             (bx - 108.0, by + 60.0),
             1.2,
             true,
@@ -117,7 +117,7 @@ pub fn finale(s: &mut Stage<'_>, about: &Subject<'_>, hand: &mut Hand) {
         s.scene.dim(),
         0.9,
     );
-    if pill(s, "video", "Export video", (bx, by - 36.0), 1.1, true) {
+    if pill(s, "video", "Make a video", (bx, by - 36.0), 1.1, true) {
         hand.ask = Some(Ask::Video);
     }
     for (index, (name, label, ask)) in [

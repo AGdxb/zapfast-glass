@@ -321,6 +321,33 @@ pub struct Wrapped {
     pub year: Report,
     /// All there is, when that is more than the year.
     pub all: Option<Report>,
+    /// Whether the archive goes back to the year's beginning, or the chat's.
+    pub complete: bool,
+}
+
+/// A chat's year on its way here from the phone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YearLoad {
+    pub chat: String,
+    pub year: i16,
+    pub state: YearState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YearState {
+    /// How far back it is, and how many messages came so far; `waiting` for
+    /// the connection.
+    Loading {
+        reached: Option<i64>,
+        added: usize,
+        waiting: bool,
+    },
+    /// Nothing is left to ask for. `whole` if that is the entire year.
+    Done { added: usize, whole: bool },
+    /// The phone stopped answering.
+    Silent { added: usize },
+    /// The chat is gone or locked.
+    Stopped,
 }
 
 /// Fewer messages than this tell no story.
@@ -330,15 +357,6 @@ pub const ENOUGH: usize = 50;
 /// just ended is the one to look back on. `None` when there is too little.
 /// The entries come oldest first.
 pub fn wrap(entries: &[Entry], zone: &TimeZone, now: i64) -> Option<Wrapped> {
-    wrap_year(entries, zone, now, None)
-}
-
-pub(crate) fn wrap_year(
-    entries: &[Entry],
-    zone: &TimeZone,
-    now: i64,
-    selected: Option<i16>,
-) -> Option<Wrapped> {
     let year_of = |at: i64| local(at, zone).date().year();
     let today = local(now, zone).date();
     let looking_back = today.year() - i16::from(today.month() == 1);
@@ -348,19 +366,12 @@ pub(crate) fn wrap_year(
         *years.entry(year_of(entry.at)).or_default() += 1;
     }
     let total: usize = years.values().sum();
-    let year = if let Some(year) = selected {
-        if years.get(&year).copied().unwrap_or_default() < ENOUGH {
-            return None;
-        }
-        year
-    } else {
-        *years
-            .iter()
-            .rev()
-            .find(|(year, count)| **year <= looking_back && **count >= ENOUGH)
-            .or_else(|| years.iter().rev().find(|(_, count)| **count >= ENOUGH))?
-            .0
-    };
+    let year = *years
+        .iter()
+        .rev()
+        .find(|(year, count)| **year <= looking_back && **count >= ENOUGH)
+        .or_else(|| years.iter().rev().find(|(_, count)| **count >= ENOUGH))?
+        .0;
     let within: Vec<&Entry> = entries
         .iter()
         .filter(|entry| year_of(entry.at) == year)
@@ -370,6 +381,7 @@ pub(crate) fn wrap_year(
     Some(Wrapped {
         year: report(&within, zone, Some(year)),
         all,
+        complete: true,
     })
 }
 

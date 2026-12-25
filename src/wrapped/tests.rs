@@ -202,12 +202,6 @@ fn the_year_that_tells_something_is_the_one_shown() {
     let wrapped = wrap(&both, &TimeZone::UTC, now(100 * 86_400)).unwrap();
     assert_eq!((wrapped.year.year, wrapped.year.messages), (Some(2026), 90));
     assert_eq!(wrapped.all.unwrap().messages, 170);
-    let selected = wrap_year(&both, &TimeZone::UTC, now(100 * 86_400), Some(2025)).unwrap();
-    assert_eq!(
-        (selected.year.year, selected.year.messages),
-        (Some(2025), 80)
-    );
-    assert!(wrap_year(&both, &TimeZone::UTC, now(100 * 86_400), Some(2024)).is_none());
     // The following January looks back, not at a few days of the new year.
     both.extend(chat(306 * 86_400, 60));
     let january = wrap(&both, &TimeZone::UTC, now(310 * 86_400)).unwrap();

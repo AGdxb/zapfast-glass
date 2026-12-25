@@ -4,7 +4,7 @@ use jiff::civil::DateTime;
 
 use super::scenes::day;
 use super::stage::thousands;
-use crate::wrapped::{Award, Person, Persona, Ranking, Report, Share, Signature, Who};
+use crate::wrapped::{Award, Person, Persona, Ranking, Report, Share, Signature, Who, YearState};
 
 /// A bar of the months scene.
 pub struct Column {
@@ -714,5 +714,39 @@ pub fn duels(a: &Person, b: &Person) -> Vec<Duel> {
         ),
         duel("stickers", &|p| p.stickers as f32, &count, false),
         duel("reactions got", &|p| p.reactions as f32, &count, false),
+    ]
+}
+
+/// How the fetching of a year is going, and what whoever waits should know.
+pub fn loading(year: i16, state: YearState) -> [String; 2] {
+    let YearState::Loading {
+        reached,
+        added,
+        waiting,
+    } = state
+    else {
+        return Default::default();
+    };
+    if waiting {
+        return [
+            format!("Waiting for the connection to load {year}"),
+            "It goes on by itself.".to_owned(),
+        ];
+    }
+    let day = reached
+        .and_then(|at| jiff::Timestamp::from_second(at).ok())
+        .map(|at| jiff::tz::TimeZone::system().to_datetime(at))
+        .map(|at| at.strftime("%-d %B").to_string());
+    let so_far = match (day, added) {
+        (Some(day), 0) => format!("Asking your phone for everything before {day}"),
+        (Some(day), _) => format!(
+            "Loading {year}: back to {day}, {} more messages",
+            thousands(added.try_into().unwrap_or(u32::MAX))
+        ),
+        (None, _) => format!("Asking your phone for {year}"),
+    };
+    [
+        so_far,
+        "Keep WhatsApp open on your phone. You can leave this, it carries on.".to_owned(),
     ]
 }

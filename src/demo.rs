@@ -3123,14 +3123,20 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_to_bottom = true;
             }
             "settings" => app.page = Page::Settings,
+            // Custom: voice messages as text, on this computer, or online
+            // without a key and with one.
+            "settings-speech" | "settings-groq" | "settings-groq-key" => {
+                app.page = Page::Settings;
+                app.settings_search = "messages as text".to_owned();
+                if part != "settings-speech" {
+                    app.settings_search = "Groq".to_owned();
+                    app.settings.groq_transcription = true;
+                    app.settings.groq_key_saved = part == "settings-groq-key";
+                    app.speech.set_online(true);
+                }
+            }
             // Settings' Audio and video section, with a microphone picked
             // and a camera that is not plugged in now.
-            "settings-groq" => {
-                app.page = Page::Settings;
-                app.settings_search = "Groq".to_owned();
-                app.settings.groq_transcription = true;
-                app.speech.set_online(true);
-            }
             "settings-devices" => {
                 app.page = Page::Settings;
                 app.settings_search = "Audio and video".to_owned();

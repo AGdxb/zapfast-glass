@@ -2190,6 +2190,83 @@ impl App {
         self.nav_history.clear();
     }
 
+    /// Custom: counts a chat for its "Wrapped" and shows it.
+    fn open_wrapped(&mut self, chat: ChatId) {
+        if self.chat(&chat).is_some_and(|chat| !chat.locked) {
+            self.wrapped_sequence += 1;
+            let request = self.wrapped_sequence;
+            self.wrapped = Some(crate::ui::wrapped::View::new(chat.clone(), request));
+            self.backend.send(Command::WrapChat { request, chat });
+        }
+    }
+
+    /// Custom: how the fetching of a chat's year goes, or how it went.
+    pub(crate) fn year_loaded(&mut self, load: crate::wrapped::YearLoad) {
+        use crate::wrapped::YearState;
+        // Stopped, or another one, while this was on its way.
+        if self
+            .year_load
+            .as_ref()
+            .is_none_or(|known| known.chat != load.chat || known.year != load.year)
+        {
+            return;
+        }
+        if matches!(load.state, YearState::Loading { .. }) {
+            self.year_load = Some(load);
+            return;
+        }
+        self.year_load = None;
+        // Another account's news waits for nobody.
+        let Some(chat) = self
+            .chat(&load.chat)
+            .filter(|_| !self.events_hidden)
+            .cloned()
+        else {
+            return;
+        };
+        let title = self.chat_title(&chat);
+        let more = |added: usize| match added {
+            1 => "one more message".to_owned(),
+            _ => format!(
+                "{} more messages",
+                crate::ui::wrapped::thousands(added.try_into().unwrap_or(u32::MAX))
+            ),
+        };
+        let year = load.year;
+        let added = match load.state {
+            YearState::Done { added, whole } => {
+                self.toast(match (whole, added) {
+                    (true, 0) => format!("{title}: all of {year} was here already"),
+                    (true, _) => format!("{title}: all of {year} is here, {}", more(added)),
+                    (false, 0) => format!("{title}: your phone has nothing more from {year}"),
+                    (false, _) => format!(
+                        "{title}: {} from {year}, which is all your phone has",
+                        more(added)
+                    ),
+                });
+                added
+            }
+            YearState::Silent { added } => {
+                self.toast_error(format!(
+                    "{title}: your phone stopped answering. Open WhatsApp on it and load the \
+                     year again; what came so far is kept"
+                ));
+                added
+            }
+            YearState::Stopped | YearState::Loading { .. } => return,
+        };
+        // Whoever is still on the cover sees the new numbers; a show in full
+        // swing is not interrupted.
+        if added > 0
+            && self
+                .wrapped
+                .as_ref()
+                .is_some_and(|view| view.chat == load.chat && view.at_the_start())
+        {
+            self.open_wrapped(load.chat);
+        }
+    }
+
     /// Drops App-owned pointers into the previous account's chats and media.
     fn clear_account_ui(&mut self) {
         self.wrapped = None;
@@ -4945,11 +5022,7 @@ impl App {
                     self.toast_error(crate::blocking::localize_error(self.locale, error));
                 }
             }
-            Event::WrappedProgress { request, message } => {
-                if let Some(view) = &mut self.wrapped {
-                    view.progress(request, message);
-                }
-            }
+            Event::YearLoaded(load) => self.year_loaded(load),
             Event::Wrapped { request, result } => {
                 if let Some(view) = &mut self.wrapped {
                     view.counted(request, result);
@@ -11038,29 +11111,26 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::OpenWrapped(chat) => {
+                self.player.stop();
+                self.open_wrapped(chat);
+            }
+            Action::LoadYear(chat, year) => {
                 if self.chat(&chat).is_some_and(|chat| !chat.locked) {
-                    self.wrapped_sequence += 1;
-                    let request = self.wrapped_sequence;
-                    self.player.stop();
-                    self.wrapped = Some(crate::ui::wrapped::View::new(chat.clone(), request));
-                    self.backend.send(Command::WrapChat { request, chat });
+                    self.year_load = Some(crate::wrapped::YearLoad {
+                        chat: chat.clone(),
+                        year,
+                        state: crate::wrapped::YearState::Loading {
+                            reached: None,
+                            added: 0,
+                            waiting: false,
+                        },
+                    });
+                    self.backend.send(Command::LoadYear { chat, year });
                 }
             }
-            Action::LoadWrappedYear(chat, year) => {
-                if self.chat(&chat).is_some_and(|chat| !chat.locked) {
-                    self.wrapped_sequence += 1;
-                    let request = self.wrapped_sequence;
-                    let mut view = crate::ui::wrapped::View::new(chat.clone(), request);
-                    view.progress(request, format!("Loading back to January 1, {year}…"));
-                    let watching = view.watching();
-                    self.wrapped = Some(view);
-                    self.backend.send(Command::LoadWrappedYear {
-                        request,
-                        chat,
-                        year,
-                        watching,
-                    });
-                }
+            Action::StopYear => {
+                self.year_load = None;
+                self.backend.send(Command::StopYear);
             }
             Action::StageWrappedVideo { chat, path } => {
                 if self.chat(&chat).is_some_and(|chat| !chat.locked) {
@@ -11101,13 +11171,16 @@ impl App {
                 }
             }
             Action::DismissTranscript(audio) => self.speech.dismiss(&audio),
-            Action::SetGroqTranscription(online) => {
-                self.speech.set_online(online);
-                self.settings.groq_transcription = online;
+            Action::TranscribeOnline => {
+                self.settings.groq_transcription = true;
+                self.speech.set_online(true);
                 self.mark_settings_dirty();
             }
+            Action::SetGroqKey(key) => self.speech.key.set(key, &self.waker),
             Action::SetSpeechModel(model) => {
                 self.settings.speech_model = model;
+                self.settings.groq_transcription = false;
+                self.speech.set_online(false);
                 self.mark_settings_dirty();
             }
             Action::DeleteSpeechModel(model) => {
@@ -12071,6 +12144,10 @@ impl App {
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
         self.handle_events();
+        if let Some(saved) = self.speech.key.poll() {
+            self.settings.groq_key_saved = saved;
+            self.mark_settings_dirty();
+        }
         self.forget_vanished_pictures(Instant::now());
         for uri in std::mem::take(&mut self.stale_images) {
             crate::image_cache::forget(ctx, &uri);

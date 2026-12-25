@@ -159,8 +159,28 @@ pub fn open(app: &mut App, flag: &str) {
         "120363012345678901@g.us"
     };
     let mut view = View::new(chat.to_owned(), 1);
-    let wrapped = wrap(&entries, &jiff::tz::TimeZone::system(), now);
+    if next == Some("few") {
+        entries.truncate(20);
+    }
+    let mut wrapped = wrap(&entries, &jiff::tz::TimeZone::system(), now);
+    let mut year = 0;
+    if let Some(wrapped) = &mut wrapped {
+        // The sample group began to be kept here in September.
+        wrapped.complete = false;
+        year = wrapped.year.year.unwrap_or_default();
+    }
     view.counted(1, Ok(wrapped.map(Arc::new)));
+    if next == Some("loading") {
+        app.year_load = Some(crate::wrapped::YearLoad {
+            chat: chat.to_owned(),
+            year,
+            state: crate::wrapped::YearState::Loading {
+                reached: Some(now - 150 * 86_400),
+                added: 4_250,
+                waiting: false,
+            },
+        });
+    }
     if next == Some("video") {
         view.preview_video();
     }
@@ -372,21 +392,24 @@ mod tests {
         assert_eq!(seat.slide(), Some(7), "closing a file is no step back");
     }
 
+    /// Whether something named `label` is drawn inside the window.
+    fn sees(nodes: &[(String, Pos2)], size: egui::Vec2, label: &str) -> bool {
+        nodes
+            .iter()
+            .any(|(text, at)| text == label && Rect::from_min_size(Pos2::ZERO, size).contains(*at))
+    }
+
+    /// After @shauryajmathur.
     #[test]
-    fn wrapped_controls_and_video_draft() {
+    fn a_video_goes_into_its_own_chats_message_box() {
         for size in [vec2(1180.0, 780.0), vec2(410.0, 820.0)] {
             let mut seat = Seat::new("wrapped", size);
-            seat.frame(0.0, Vec::new());
-            seat.frame(1.2, Vec::new());
-            seat.frame(3.0, Vec::new());
-            let nodes = seat.frame(0.1, Vec::new());
-            for label in ["Load entire year", "Export video"] {
-                assert!(
-                    nodes.iter().any(|(text, p)| text == label
-                        && Rect::from_min_size(Pos2::ZERO, size).contains(*p)),
-                    "{label}"
-                );
+            for time in [0.0, 1.2, 3.0] {
+                seat.frame(time, Vec::new());
             }
+            let nodes = seat.frame(0.1, Vec::new());
+            assert!(sees(&nodes, size, "Load entire year"));
+            assert!(sees(&nodes, size, "Make a video"));
             let chat = seat.app.wrapped.as_ref().unwrap().chat.clone();
             let path = std::path::PathBuf::from("Wrapped.mp4");
             seat.app
@@ -398,10 +421,97 @@ mod tests {
             seat.frame(0.1, Vec::new());
             assert!(seat.app.wrapped.is_none());
             assert_eq!(seat.app.open_chat.as_ref(), Some(&chat));
-            assert!(
-                matches!(seat.app.pending.as_slice(), [crate::app::Staged {item:crate::app::Pending::File(p),..}] if p == &path)
-            );
+            assert!(matches!(
+                seat.app.pending.as_slice(),
+                [crate::app::Staged { item: crate::app::Pending::File(file), .. }] if *file == path
+            ));
         }
+    }
+
+    /// Escape and the button both end the making of a video, and the show is
+    /// where it was.
+    #[test]
+    fn a_video_can_be_called_off() {
+        let size = vec2(1180.0, 780.0);
+        for escape in [true, false] {
+            let mut seat = Seat::new("wrapped-video", size);
+            for time in [0.0, 1.2, 0.1, 0.1] {
+                seat.frame(time, Vec::new());
+            }
+            let nodes = seat.frame(0.1, Vec::new());
+            assert!(sees(&nodes, size, "Cancel"));
+            if escape {
+                seat.key(Key::Escape);
+            } else {
+                let at = nodes.iter().find(|(text, _)| text == "Cancel").unwrap().1;
+                seat.click(at);
+            }
+            let nodes = seat.frame(3.0, Vec::new());
+            assert!(sees(&nodes, size, "Make a video"));
+            assert!(seat.app.toasts.is_empty(), "nobody has to be told");
+        }
+    }
+
+    /// The year is fetched while the show, or anything else, goes on; the
+    /// cover says how far it is, and can stop it.
+    #[test]
+    fn a_year_loads_beside_the_show() {
+        use crate::wrapped::{YearLoad, YearState};
+        let size = vec2(1180.0, 780.0);
+        let mut seat = Seat::new("wrapped", size);
+        for time in [0.0, 1.2, 3.0] {
+            seat.frame(time, Vec::new());
+        }
+        let nodes = seat.frame(0.1, Vec::new());
+        let at = nodes
+            .iter()
+            .find(|(text, _)| text == "Load entire year")
+            .unwrap()
+            .1;
+        seat.click(at);
+        let load = seat.app.year_load.clone().expect("it is asked for");
+        let chat = seat.app.wrapped.as_ref().unwrap().chat.clone();
+        assert_eq!(load.chat, chat);
+        let nodes = seat.frame(0.1, Vec::new());
+        assert!(sees(&nodes, size, "Stop loading"));
+        assert!(!sees(&nodes, size, "Load entire year"));
+
+        // News of a year nobody asked for, or of one that was stopped.
+        let told = |chat: &str, state| YearLoad {
+            chat: chat.to_owned(),
+            year: load.year,
+            state,
+        };
+        let done = YearState::Done {
+            added: 1_200,
+            whole: true,
+        };
+        seat.app.year_loaded(told("somebody@s.whatsapp.net", done));
+        assert!(seat.app.year_load.is_some());
+
+        // On the cover, the end counts the chat again.
+        seat.app.year_loaded(told(&chat, done));
+        assert!(seat.app.year_load.is_none());
+        let said = &seat.app.toasts.last().unwrap().message;
+        assert!(said.ends_with("is here, 1,200 more messages"), "{said}");
+        assert!(seat.app.wrapped.as_ref().unwrap().slide() == 0);
+
+        // In the middle of the show it does not start over.
+        let mut seat = Seat::new("wrapped-6", size);
+        seat.frame(0.0, Vec::new());
+        seat.frame(1.2, Vec::new());
+        seat.app.year_load = Some(load.clone());
+        seat.app
+            .year_loaded(told(&chat, YearState::Silent { added: 90 }));
+        assert_eq!(seat.app.wrapped.as_ref().unwrap().slide(), 6);
+        assert!(
+            seat.app
+                .toasts
+                .last()
+                .unwrap()
+                .message
+                .contains("stopped answering")
+        );
     }
 
     #[test]

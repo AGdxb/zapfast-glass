@@ -5,40 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The count that is running. A newer one, or the worker's end, stops it.
 #[derive(Default)]
-pub(super) struct State(Arc<AtomicBool>, Option<YearLoad>);
-
-struct YearLoad {
-    request: u64,
-    chat: ChatId,
-    year: i16,
-    watching: std::sync::Weak<()>,
-    before: Option<(i64, String)>,
-}
-
-impl State {
-    pub(super) fn loading(&self) -> bool {
-        self.1.is_some()
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn wrapped_year_uses_local_midnight() {
-    let zone = jiff::tz::TimeZone::get("Asia/Dubai").unwrap();
-    let start = "2025-12-31T20:00:00Z"
-        .parse::<jiff::Timestamp>()
-        .unwrap()
-        .as_second();
-    assert!(reached_year_start(start - 1, 2026, &zone));
-    assert!(reached_year_start(start, 2026, &zone));
-    assert!(!reached_year_start(start + 1, 2026, &zone));
-}
-
-// The phone supplies timestamps in seconds. Use the same local calendar as the report.
-fn reached_year_start(at: i64, year: i16, zone: &jiff::tz::TimeZone) -> bool {
-    jiff::Timestamp::from_second(at)
-        .is_ok_and(|ts| zone.to_datetime(ts) <= jiff::civil::date(year, 1, 1).at(0, 0, 0, 0))
-}
+pub(super) struct State(Arc<AtomicBool>);
 
 impl Drop for State {
     fn drop(&mut self) {
@@ -47,92 +14,7 @@ impl Drop for State {
 }
 
 impl Worker {
-    pub(super) fn load_wrapped_year(
-        &mut self,
-        request: u64,
-        chat: ChatId,
-        year: i16,
-        watching: std::sync::Weak<()>,
-    ) {
-        self.wrapping = State::default();
-        self.wrapping.1 = Some(YearLoad {
-            request,
-            chat: self.canonical_str(&chat),
-            year,
-            watching,
-            before: None,
-        });
-        self.load_year_page();
-    }
-
-    // Reuse the normal phone request, timeout and deduplication path. Only one
-    // page can be outstanding. Dropping the view prevents further requests.
-    pub(super) fn load_year_page(&mut self) {
-        let Some(mut load) = self.wrapping.1.take() else {
-            return;
-        };
-        if load.watching.upgrade().is_none() {
-            return;
-        }
-        let YearLoad {
-            request,
-            ref chat,
-            year,
-            ..
-        } = load;
-        if !self.privacy_ready || !matches!(self.archive.chat(chat), Ok(Some(c)) if !c.locked) {
-            self.emit(Event::Wrapped {
-                request,
-                result: Err("This chat is unavailable.".into()),
-            });
-            return;
-        }
-        if self.pending_older.contains_key(chat) {
-            self.wrapping.1 = Some(load);
-            return;
-        }
-        let zone = jiff::tz::TimeZone::system();
-        let oldest = self
-            .archive
-            .oldest(chat)
-            .ok()
-            .flatten()
-            .map(|m| (m.timestamp, m.id));
-        let message = if oldest
-            .as_ref()
-            .is_some_and(|(at, _)| reached_year_start(*at, year, &zone))
-        {
-            format!("Loaded back to January 1, {year}")
-        } else if self.archive.history_start(chat).unwrap_or(false) {
-            "No earlier messages available from your phone".to_owned()
-        } else if !self.status.is_connected() {
-            "Offline · using available messages only".to_owned()
-        } else if load.before.is_some() && (oldest.is_none() || load.before == oldest) {
-            "Phone returned no older history · results may be partial".to_owned()
-        } else if !self.pending_older.is_empty() || self.poll_history.in_flight() {
-            self.wrapping.1 = Some(load);
-            return;
-        } else if self.fetch_older(chat.clone(), false, true) {
-            let date = oldest
-                .as_ref()
-                .and_then(|(at, _)| jiff::Timestamp::from_second(*at).ok())
-                .map(|ts| zone.to_datetime(ts).strftime("%-d %b %Y").to_string())
-                .unwrap_or_else(|| "latest messages".into());
-            self.emit(Event::WrappedProgress {
-                request,
-                message: format!("Loading {year} from your phone · reached {date}"),
-            });
-            load.before = Some(oldest.unwrap_or_default());
-            self.wrapping.1 = Some(load);
-            return;
-        } else {
-            "Couldn’t fetch older messages · results may be partial".to_owned()
-        };
-        self.emit(Event::WrappedProgress { request, message });
-        self.wrap_chat(request, load.chat, Some(year));
-    }
-
-    pub(super) fn wrap_chat(&mut self, request: u64, chat: ChatId, selected: Option<i16>) {
+    pub(super) fn wrap_chat(&mut self, request: u64, chat: ChatId) {
         self.wrapping = State::default();
         let cancelled = Arc::clone(&self.wrapping.0);
         let chat = self.canonical_str(&chat);
@@ -158,17 +40,24 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         tokio::task::spawn_blocking(move || {
-            let entries = Archive::export_reader(&archive)
-                .and_then(|reader| reader.wrapped_entries(&chat, &me, &cancelled));
-            let result = match entries {
+            let zone = jiff::tz::TimeZone::system();
+            let counted = Archive::export_reader(&archive).and_then(|reader| {
+                let Some(entries) = reader.wrapped_entries(&chat, &me, &cancelled)? else {
+                    return Ok(None);
+                };
+                let mut wrapped = crate::wrapped::wrap(&entries, &zone, crate::util::now());
+                if let Some(wrapped) = &mut wrapped {
+                    let from = year::beginning(wrapped.year.year.unwrap_or_default(), &zone);
+                    wrapped.complete = reader.history_start(&chat)?
+                        || reader
+                            .oldest(&chat)?
+                            .is_some_and(|oldest| oldest.timestamp <= from);
+                }
+                Ok(Some(wrapped.map(Arc::new)))
+            });
+            let result = match counted {
                 Ok(None) => return,
-                Ok(Some(entries)) => Ok(crate::wrapped::wrap_year(
-                    &entries,
-                    &jiff::tz::TimeZone::system(),
-                    crate::util::now(),
-                    selected,
-                )
-                .map(Arc::new)),
+                Ok(Some(wrapped)) => Ok(wrapped),
                 Err(error) => {
                     log::warn!("could not count a chat: {error}");
                     Err(unavailable())

@@ -174,7 +174,8 @@ name or description, in the interface language or in English.
   download automatically. Larger attachments download only when clicked.
 - **Voice messages as text**: the speech model behind **Transcribe** on voice
   messages and audio files: Parakeet (English, the default), Nemotron (some
-  thirty languages), or Off. A downloaded model is in `speech/` inside the
+  thirty languages), Groq (online, with your own key, which the system keyring
+  keeps), or Off. A downloaded model is in `speech/` inside the
   cache folder, and the button under the choice deletes it. A copy of the same
   model that another app keeps in `~/.cache/huggingface/hub` is used instead of
   downloading one, and is never changed or deleted. See

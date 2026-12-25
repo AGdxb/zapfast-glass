@@ -621,24 +621,11 @@ writes out what is said below the player. The text can be selected like any
 message, and **Copy text** copies all of it. Nothing is played, and the sender
 is not told anything.
 
-In **Settings → Chats**, turn on **Transcribe online with Groq** to use
-Whisper Large V3 Turbo. Select **Get free key**, create a key on the Groq
-Free plan and paste it into the masked field. Select **Save** to store it in
-the system keyring. The Free plan has usage limits and a 25 MB file limit.
-Keys from paid organizations may incur charges. **Remove** deletes the stored
-key from this device.
-
-**Transcribe with Groq** sends the selected audio file to Groq over HTTPS.
-ZapFast uses a generic filename and includes no chat history. The original file
-may include metadata. Online mode never falls back to a local model. Turning
-it off restores the previous local setting and cancels queued uploads. A
-request already sent cannot be recalled.
-
-By default, transcription runs locally and the audio stays on your computer.
-The first time, ZapFast asks before it downloads a speech model of about half a
-gigabyte; **Cancel** stops the download, and asking again carries on from there.
-After that it works offline. Two models are on offer in Settings > Chats >
-**Voice messages as text**:
+It works on your own computer: neither the audio nor the text is sent anywhere,
+unless you choose Groq, below. The first time, ZapFast asks before it downloads
+a speech model of about half a gigabyte; **Cancel** stops the download, and
+asking again carries on from there. After that it works offline. Two models are
+on offer in Settings > Chats > **Voice messages as text**:
 
 - **Parakeet**, for English, which it understands best.
 - **Nemotron**, for some thirty languages, among them Hindi, Arabic, French,
@@ -650,6 +637,23 @@ by a second, short-lived ZapFast process that takes a few hundred megabytes of
 memory and gives them back when it is done, so it also suits a computer with
 8 GB. Texts are kept until ZapFast quits, and never written to disk.
 
+#### Online, with Groq
+
+For a computer that should not carry a model, **Groq (online)** in the same
+setting has [Groq](https://groq.com) do it, with Whisper Large V3 Turbo. It
+needs your own key: **Get a free key** opens Groq's page for one, and **Save**
+checks it and puts it in the system keyring. The free plan takes files up to
+25 MB and has a limit for the hour and the day; an account at Groq that pays is
+charged as usual.
+
+The button on a voice message then says **Transcribe with Groq**, and pressing
+it sends that one audio file to Groq, under a name that says nothing: no other
+message, no sender and no chat. What Groq keeps is up to Groq: at the time of
+writing it says it does not keep such audio unless it has to look into an error
+or abuse, and its Data Controls can turn that off too. Nothing is sent without
+that press. Choosing a model or Off ends it, and drops what is still waiting to
+be sent.
+
 ## Wrapped
 
 **Wrapped**, in a chat's ⋯ menu and in the menu of its row in the chat list,
@@ -660,27 +664,31 @@ other. A chat of two leaves out what needs a group.
 
 It plays by itself. A click or the right arrow goes on, a click on the left or
 the left arrow goes back, **Space** holds a scene, and **Escape** leaves.
-People and awards open with a click. The final card can be copied, saved or
-added to the chat as a picture.
+People and awards open with a click. The last scene is a card with the main
+numbers, which can be put into the message box, copied, or saved as a picture.
 
-**Load entire year** asks the linked phone for earlier messages in this chat
-until January 1 in your local time zone. Keep the phone online. Escape stops
-further requests. If the phone runs out of history or goes offline, Wrapped
-shows what was available and recalculates for the year on the cover. The
-all-time option uses everything already saved on this computer. January
-defaults to the previous year. Each year needs 50 messages. Locked chats
-have no Wrapped.
+**Make a video**, on the cover and beside the card, turns the show into an MP4,
+upright like a phone (1080 by 1920) and silent: every scene, everybody's file,
+and the card at the end. It takes from ten seconds to about a minute, for a
+video of up to a minute and a half, and needs nothing installed. Then **Send to
+the chat** puts it into that chat's message box, where you decide whether it
+goes, and **Save video…** keeps it as a file. Until then it is in the cache
+folder, which is emptied of such videos the next time ZapFast starts.
 
-Choose **Export video** on the cover or final card. The show plays from the
-start, including individual profiles, award podiums, the selected matchup
-and the final card. Keep the window open until the export finishes. Escape
-cancels it. **Save video…** saves a silent 720p MP4 of at most one minute. **Send to chat** adds
-it to the original conversation for review. Press Send to share it.
+It covers this year, or in January the year before, and offers everything
+there is when the chat is older. Only messages saved on this computer count.
+Where some of the year is missing, the cover offers **Load entire year**: ZapFast
+asks your phone for this chat's older messages back to January 1, then asks
+again about the longest silences, in case messages are missing there. A phone
+sends fifty at a time, so a busy group can take half an hour or more. Keep
+WhatsApp open on it; ZapFast can be used meanwhile, the cover says how far it is
+and **Stop loading** ends it. What came is kept, and another try carries on from
+there.
 
-The numbers are calculated locally. FFmpeg with libx264 encodes video locally.
-Temporary exports stay in the account cache until the next launch. Forwarded
-messages do not count as their sender's words, and pasted code is nobody's
-favourite word.
+The numbers are worked out on this computer each time, from the encrypted
+archive, and nothing is sent anywhere unless you send it. Forwarded messages do
+not count as their sender's words, and pasted code is nobody's favourite word.
+Locked chats have no Wrapped, and a chat needs at least 50 messages in one year.
 
 With reduced motion switched on in the system, everything is in its place at
 once and nothing moves on by itself.

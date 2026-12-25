@@ -273,14 +273,16 @@ pub enum Command {
         image: std::sync::Arc<egui::ColorImage>,
         name: String,
     },
-    /// Custom: counts a chat for its "Wrapped"; a newer request ends an
-    /// older one.
-    LoadWrappedYear {
-        request: u64,
+    /// Custom: fetches a chat's year from the phone for its "Wrapped"; a newer
+    /// request ends an older one.
+    LoadYear {
         chat: ChatId,
         year: i16,
-        watching: std::sync::Weak<()>,
     },
+    /// Custom: ends that. What came stays.
+    StopYear,
+    /// Custom: counts a chat for its "Wrapped"; a newer request ends an
+    /// older one.
     WrapChat {
         request: u64,
         chat: ChatId,
@@ -1509,12 +1511,10 @@ pub enum Event {
         chat: ChatId,
         error: String,
     },
+    /// Custom: how the fetching of a chat's year is going.
+    YearLoaded(crate::wrapped::YearLoad),
     /// Custom: a chat counted for its "Wrapped": nothing when it is too short
     /// to tell anything, or why it could not be.
-    WrappedProgress {
-        request: u64,
-        message: String,
-    },
     Wrapped {
         request: u64,
         result: Result<Option<std::sync::Arc<crate::wrapped::Wrapped>>, String>,

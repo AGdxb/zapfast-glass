@@ -1,10 +1,12 @@
-//! Voice messages as text. Groq is optional and requires an explicit opt-in.
+//! Custom: voice messages as text, worked out on this computer.
 //!
-//! By default recognition runs offline in a
+//! No audio and no text leaves it, unless somebody has chosen Groq in the
+//! settings instead (see [`groq`]). The recognition itself runs in a
 //! short-lived second copy of the app's own executable (see [`helper`]), for
 //! one message at a time: a speech model takes a few hundred megabytes while
-//! it works. Transcripts live in memory. The optional online mode sends
-//! only explicitly selected audio to Groq and stores its key in the OS keyring.
+//! it works, and only the end of a process gives all of them back. Nothing
+//! but the model is ever written to disk; transcripts live in memory until
+//! the app quits.
 //!
 //! The model is downloaded once, after the reader agrees to it, from a pinned
 //! revision on Hugging Face and checked against the hash recorded here. A
@@ -13,6 +15,8 @@
 
 mod groq;
 pub mod helper;
+
+pub use groq::{Key, KeyState};
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -139,11 +143,17 @@ pub enum Failure {
     Download,
     /// The model could not be saved.
     Disk,
+    /// There is no key for Groq, or Groq does not accept it.
     Key,
+    /// The system keyring did not give the key up.
     Keyring,
+    /// More than Groq takes at once.
     TooLarge,
+    /// Not a format Groq reads.
     Format,
+    /// Groq's limit for now is used up.
     Quota,
+    /// Groq could not be reached, or could not answer.
     Online,
 }
 
@@ -152,12 +162,12 @@ impl Failure {
     pub fn text(self) -> &'static str {
         match self {
             Self::Audio => "This audio could not be read.",
-            Self::Key => "Add a valid Groq API key in Settings → Chats.",
-            Self::Keyring => "Unlock your system keyring to use Groq.",
-            Self::TooLarge => "Groq accepts audio up to 25 MB on the free plan.",
-            Self::Format => "Groq can’t read this format. Try local transcription.",
-            Self::Quota => "Groq’s usage limit was reached. Try again later.",
-            Self::Online => "Couldn’t transcribe with Groq. Check your connection and retry.",
+            Self::Key => "Groq needs a valid key. Add yours in Settings > Chats.",
+            Self::Keyring => "Your system keyring did not give up the Groq key.",
+            Self::TooLarge => "This is too long for Groq, which takes 25 MB.",
+            Self::Format => "Groq cannot read this kind of audio.",
+            Self::Quota => "Your free limit at Groq is used up for now. Try again later.",
+            Self::Online => "Groq could not be reached.",
             Self::Silent => "No speech was heard.",
             Self::Engine => "This could not be turned into text.",
             Self::Download => "The speech model could not be downloaded.",
@@ -237,8 +247,10 @@ struct Job {
 pub struct Speech {
     shared: Arc<Shared>,
     queue: Option<mpsc::Sender<Job>>,
-    pub(crate) keys: groq::Editor,
-    pub(crate) online: bool,
+    /// The key for Groq, while somebody changes it.
+    pub key: groq::Editor,
+    /// Whether Groq does it.
+    pub online: bool,
 }
 
 impl Speech {
@@ -260,19 +272,23 @@ impl Speech {
             }),
             queue: None,
             online: false,
-            keys: Default::default(),
+            key: groq::Editor::default(),
         }
     }
 
-    pub(crate) fn set_online(&mut self, online: bool) {
+    /// Has Groq do it from now on, or this computer. Whatever waits is
+    /// dropped with all there was: what somebody wanted worked out here must
+    /// never be sent because they changed their mind.
+    pub fn set_online(&mut self, online: bool) {
         if online == self.online {
             return;
         }
-        // Retire the previous queue and its cache. Queued local requests
-        // can never become uploads when switching providers, or vice versa.
         self.shutdown();
-        *self = Self::new(self.shared.folder.clone());
-        self.online = online;
+        *self = Self {
+            key: std::mem::take(&mut self.key),
+            online,
+            ..Self::new(self.shared.folder.clone())
+        };
     }
 
     /// Where `audio` stands with `model`; `None` when nobody asked.

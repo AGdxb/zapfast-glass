@@ -488,3 +488,30 @@ pub fn vibrancy(frame: &eframe::Frame, palette: &crate::theme::Palette, on: bool
         }
     });
 }
+
+/// Custom: work somebody asked for and waits for. While one of these lives,
+/// macOS neither naps the app nor moves its threads to the slow cores because
+/// its window is behind another; without it a Wrapped video took seven times
+/// as long. The computer may still go to sleep.
+pub struct Busy(
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>,
+);
+
+impl Busy {
+    pub fn new(reason: &str) -> Self {
+        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+        Self(
+            NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &NSString::from_str(reason),
+            ),
+        )
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        // SAFETY: the token is the one `beginActivityWithOptions` returned.
+        unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) }
+    }
+}

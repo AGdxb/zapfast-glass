@@ -8,7 +8,10 @@ protocol. These notes are for coding agents and new contributors.
 
 - Keep it a small native client. No browser engine, no telemetry, no
   hosted backend, no ZapFast-operated account system. Features never send
-  message content to a third party.
+  message content to a third party. (This fork makes one exception, decided by
+  its maintainer: a voice message goes to Groq when somebody has chosen Groq
+  with their own key and presses **Transcribe with Groq** on it. Local
+  transcription stays the default.)
 - WhatsApp only. ZapFast is a client for WhatsApp accounts and will not
   speak other networks or protocols (Matrix, Signal, Telegram, IRC, XMPP)
   or bridge to them.
