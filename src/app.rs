@@ -2191,6 +2191,7 @@ impl App {
 
     /// Drops App-owned pointers into the previous account's chats and media.
     fn clear_account_ui(&mut self) {
+        self.wrapped = None;
         self.invalidate_composer_undo();
         self.gif_request = self.gif_request.wrapping_add(1);
         self.gif_query.clear();
@@ -4941,6 +4942,11 @@ impl App {
                 self.poll_voting.remove(&(chat, message));
                 if let Some(error) = error {
                     self.toast_error(crate::blocking::localize_error(self.locale, error));
+                }
+            }
+            Event::WrappedProgress { request, message } => {
+                if let Some(view) = &mut self.wrapped {
+                    view.progress(request, message);
                 }
             }
             Event::Wrapped { request, result } => {
@@ -11037,6 +11043,33 @@ impl App {
                     self.player.stop();
                     self.wrapped = Some(crate::ui::wrapped::View::new(chat.clone(), request));
                     self.backend.send(Command::WrapChat { request, chat });
+                }
+            }
+            Action::LoadWrappedYear(chat, year) => {
+                if self.chat(&chat).is_some_and(|chat| !chat.locked) {
+                    self.wrapped_sequence += 1;
+                    let request = self.wrapped_sequence;
+                    let mut view = crate::ui::wrapped::View::new(chat.clone(), request);
+                    view.progress(request, format!("Loading back to January 1, {year}…"));
+                    let watching = view.watching();
+                    self.wrapped = Some(view);
+                    self.backend.send(Command::LoadWrappedYear {
+                        request,
+                        chat,
+                        year,
+                        watching,
+                    });
+                }
+            }
+            Action::StageWrappedVideo { chat, path } => {
+                if self.chat(&chat).is_some_and(|chat| !chat.locked) {
+                    self.wrapped = None;
+                    if self.open_chat.as_ref() != Some(&chat) {
+                        self.open_chat(chat.clone());
+                    }
+                    if self.open_chat.as_ref() == Some(&chat) {
+                        self.stage_files(vec![path]);
+                    }
                 }
             }
             Action::SaveWrapped { image, name } => {

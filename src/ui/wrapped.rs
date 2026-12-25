@@ -10,6 +10,7 @@ mod copy;
 mod gl;
 mod scenes;
 mod stage;
+mod video;
 
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,9 @@ pub struct View {
     pub chat: ChatId,
     request: u64,
     phase: Phase,
+    watching: Arc<()>,
+    message: Option<String>,
+    movie: Option<video::Movie>,
     cast: Cast,
     /// Show everything instead of the year.
     whole: bool,
@@ -74,6 +78,9 @@ impl View {
             chat,
             request,
             phase: Phase::Counting,
+            watching: Arc::new(()),
+            message: None,
+            movie: None,
             cast: Cast::new(),
             whole: false,
             slide: 0,
@@ -90,17 +97,31 @@ impl View {
         }
     }
 
+    pub(crate) fn watching(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.watching)
+    }
+    pub(crate) fn progress(&mut self, request: u64, message: String) {
+        if self.request == request {
+            self.message = Some(message);
+        }
+    }
+
     /// Takes the worker's answer, if it is to this show's question.
     pub fn counted(&mut self, request: u64, result: Result<Option<Arc<Wrapped>>, String>) {
         if request == self.request {
             self.phase = match result {
                 Ok(Some(wrapped)) => Phase::Ready(wrapped),
-                Ok(None) => Phase::Nothing(
-                    "There isn't enough in this chat yet. Talk some more and come back!".into(),
-                ),
+                Ok(None) => {
+                    Phase::Nothing("Wrapped needs at least 50 messages in one year.".into())
+                }
                 Err(error) => Phase::Nothing(error),
             };
         }
+    }
+
+    #[cfg(feature = "demo")]
+    pub(crate) fn preview_video(&mut self) {
+        self.hand.ask = Some(Ask::Video);
     }
 
     /// Goes straight to a scene, for screenshots and tests.
@@ -207,6 +228,9 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     });
     let still = !crate::motion::plays(&ctx);
     if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+        if view.movie.take().is_some() {
+            return true;
+        }
         // Escape closes what is open first.
         if view.hand.open.take().is_none() {
             return false;
@@ -218,6 +242,9 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     let Some(chat) = app.chat(&view.chat).cloned() else {
         return false;
     };
+    if chat.locked {
+        return false;
+    }
     let ready = match &view.phase {
         Phase::Ready(wrapped) if now - opened >= COUNTING || still => Some(Arc::clone(wrapped)),
         _ => None,
@@ -226,6 +253,33 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     let clock = (now - opened) as f32;
     let Some(wrapped) = ready else {
         waiting(view, ui, screen, unit, clock);
+        if matches!(view.phase, Phase::Nothing(_)) {
+            let today = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
+            let year = today.year() - i16::from(today.month() == 1);
+            let rect = Rect::from_center_size(
+                screen.center() + vec2(0.0, 130.0 * unit),
+                vec2(254.0, 46.0) * unit,
+            );
+            let response = ui
+                .interact(rect, egui::Id::unique("wrapped-load-empty"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(
+                rect,
+                23.0 * unit,
+                Color32::from_white_alpha(if response.hovered() { 70 } else { 40 }),
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Load entire year",
+                theme::semibold(19.0 * unit),
+                Color32::WHITE,
+            );
+            if response.clicked() {
+                app.actions
+                    .push(Action::LoadWrappedYear(view.chat.clone(), year));
+            }
+        }
         crate::motion::request_frame(&ctx);
         return !close(ui, screen, unit, 1.0);
     };
@@ -262,6 +316,25 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     let from = view.from.unwrap_or(screen.center_bottom());
     let picture = app.avatar(&view.chat);
     let title = app.chat_title(&chat);
+    let about = Subject {
+        report,
+        title: &title,
+        chat: &view.chat,
+        picture: picture.as_deref(),
+        group: chat.kind == ChatKind::Group,
+        both: wrapped.all.is_some(),
+    };
+    if let Some(movie) = &mut view.movie {
+        match movie.draw(ui, app, &about, &view.cast) {
+            Ok(true) => {}
+            Ok(false) => view.movie = None,
+            Err(why) => {
+                app.toast_error(why);
+                view.movie = None;
+            }
+        }
+        return true;
+    }
     ui.painter().add(gl::ground(
         screen,
         Ground {
@@ -292,17 +365,23 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
             t: t - 0.18,
             clock,
         };
-        let about = Subject {
-            report,
-            title: &title,
-            chat: &view.chat,
-            picture: picture.as_deref(),
-            group: chat.kind == ChatKind::Group,
-            both: wrapped.all.is_some(),
-        };
         view.hand.posing = view.pose.is_some();
         was_open = view.hand.open.is_some();
         slide.play(&mut stage, &about, &mut view.hand);
+        if slide == Slide::Cover
+            && !view.whole
+            && let Some(message) = view.message.as_deref()
+        {
+            stage.say(
+                message,
+                (stage.w / 2.0, stage.h - 26.0),
+                egui::Align2::CENTER_CENTER,
+                stage.small(16.0),
+                stage.w * 0.94,
+                Color32::WHITE,
+                0.2,
+            );
+        }
     }
     if view.pose.is_some() {
         photograph(view, app, &ctx, &title);
@@ -363,6 +442,21 @@ fn play(view: &mut View, app: &mut App, ui: &mut egui::Ui) -> bool {
     }
     let mut to = None;
     match view.hand.ask.take() {
+        Some(Ask::Video) => {
+            view.movie = Some(video::Movie::new(
+                &ctx,
+                &about,
+                app.account().dirs.cache.join("wrapped-exports"),
+                view.hand.rivals,
+            ));
+            ctx.request_repaint();
+        }
+        Some(Ask::Year) => {
+            if let Some(year) = report.year {
+                app.actions
+                    .push(Action::LoadWrappedYear(view.chat.clone(), year));
+            }
+        }
         Some(Ask::Next) => {
             forward = true;
             view.from = ctx.input(|input| input.pointer.latest_pos());
@@ -431,6 +525,9 @@ fn waiting(view: &View, ui: &mut egui::Ui, screen: Rect, unit: f32, clock: f32) 
     if let Phase::Nothing(why) = &view.phase {
         text("Nothing to unwrap", -60.0, theme::wrapped(44.0 * unit));
         text(why, 10.0, theme::semibold(20.0 * unit));
+        if let Some(message) = &view.message {
+            text(message, 70.0, theme::semibold(16.0 * unit));
+        }
         return;
     }
     let shown = stage::spring(clock / 0.7);
@@ -459,7 +556,16 @@ fn waiting(view: &View, ui: &mut egui::Ui, screen: Rect, unit: f32, clock: f32) 
         })
         .collect();
     ui.painter().add(gl::bubbles(screen, dots));
-    text("Reading the receipts…", 62.0, theme::wrapped(30.0 * unit));
+    if let Some(message) = &view.message {
+        text(message, 62.0, theme::semibold(23.0 * unit));
+        text(
+            "Keep your phone online. Esc to cancel.",
+            110.0,
+            theme::semibold(16.0 * unit),
+        );
+    } else {
+        text("Reading the receipts…", 62.0, theme::wrapped(30.0 * unit));
+    }
 }
 
 /// The row of dashes along the top.
@@ -565,7 +671,7 @@ fn photograph(view: &mut View, app: &mut App, ctx: &egui::Context, title: &str) 
                 image: Arc::new(image),
             });
         }
-        Ask::Next | Ask::Replay | Ask::Whole(_) => {}
+        Ask::Next | Ask::Replay | Ask::Whole(_) | Ask::Video | Ask::Year => {}
     }
 }
 
