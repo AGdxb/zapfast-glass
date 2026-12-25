@@ -1,17 +1,17 @@
-//! Custom: voice messages as text, worked out on this computer.
+//! Voice messages as text. Groq is optional and requires an explicit opt-in.
 //!
-//! No audio and no text leaves it. The recognition itself runs in a
+//! By default recognition runs offline in a
 //! short-lived second copy of the app's own executable (see [`helper`]), for
 //! one message at a time: a speech model takes a few hundred megabytes while
-//! it works, and only the end of a process gives all of them back. Nothing
-//! but the model is ever written to disk; transcripts live in memory until
-//! the app quits.
+//! it works. Transcripts live in memory. The optional online mode sends
+//! only explicitly selected audio to Groq and stores its key in the OS keyring.
 //!
 //! The model is downloaded once, after the reader agrees to it, from a pinned
 //! revision on Hugging Face and checked against the hash recorded here. A
 //! copy another app already keeps in the shared Hugging Face folder is used
 //! where it lies.
 
+mod groq;
 pub mod helper;
 
 use std::collections::HashMap;
@@ -139,6 +139,12 @@ pub enum Failure {
     Download,
     /// The model could not be saved.
     Disk,
+    Key,
+    Keyring,
+    TooLarge,
+    Format,
+    Quota,
+    Online,
 }
 
 impl Failure {
@@ -146,6 +152,12 @@ impl Failure {
     pub fn text(self) -> &'static str {
         match self {
             Self::Audio => "This audio could not be read.",
+            Self::Key => "Add a valid Groq API key in Settings → Chats.",
+            Self::Keyring => "Unlock your system keyring to use Groq.",
+            Self::TooLarge => "Groq accepts audio up to 25 MB on the free plan.",
+            Self::Format => "Groq can’t read this format. Try local transcription.",
+            Self::Quota => "Groq’s usage limit was reached. Try again later.",
+            Self::Online => "Couldn’t transcribe with Groq. Check your connection and retry.",
             Self::Silent => "No speech was heard.",
             Self::Engine => "This could not be turned into text.",
             Self::Download => "The speech model could not be downloaded.",
@@ -215,6 +227,7 @@ impl Shared {
 struct Job {
     audio: PathBuf,
     model: SpeechModel,
+    online: bool,
     /// The reader agreed to the download.
     download: bool,
     waker: Waker,
@@ -224,6 +237,8 @@ struct Job {
 pub struct Speech {
     shared: Arc<Shared>,
     queue: Option<mpsc::Sender<Job>>,
+    pub(crate) keys: groq::Editor,
+    pub(crate) online: bool,
 }
 
 impl Speech {
@@ -244,7 +259,20 @@ impl Speech {
                 helper: Mutex::new(None),
             }),
             queue: None,
+            online: false,
+            keys: Default::default(),
         }
+    }
+
+    pub(crate) fn set_online(&mut self, online: bool) {
+        if online == self.online {
+            return;
+        }
+        // Retire the previous queue and its cache. Queued local requests
+        // can never become uploads when switching providers, or vice versa.
+        self.shutdown();
+        *self = Self::new(self.shared.folder.clone());
+        self.online = online;
     }
 
     /// Where `audio` stands with `model`; `None` when nobody asked.
@@ -292,6 +320,7 @@ impl Speech {
             table.rows.insert(audio.clone(), (model, State::Waiting));
         }
         let job = Job {
+            online: self.online,
             audio,
             model,
             download,
@@ -388,6 +417,16 @@ fn work(shared: &Shared, job: &Job, trusted: &mut HashMap<PathBuf, bool>) {
     };
     // Dismissed while it was in the queue.
     if !waiting(shared) {
+        return;
+    }
+    if job.online {
+        let state = match groq::transcribe(&job.audio, || waiting(shared)) {
+            Ok(text) => State::Ready(text.into()),
+            Err(reason) => State::Failed(reason),
+        };
+        if let Some((_, row @ State::Waiting)) = shared.table().rows.get_mut(&job.audio) {
+            *row = state;
+        }
         return;
     }
     let file = match locate(shared, job.model, trusted) {

@@ -510,13 +510,41 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.history_prefetch,
     );
     chats.row(
-        translated(locale, "Voice messages as text"),
-        translated(
-            locale,
-            "Adds Transcribe to voice messages. Works offline on this computer, after one download. Parakeet is the best for English; Nemotron also knows Hindi, Arabic, French, Spanish and more.",
-        ),
-        speech_model_picker,
+        translated(locale, "Transcribe online with Groq"),
+        translated(locale, "Only audio you choose to transcribe goes to Groq. No local model runs. The free plan has usage limits and accepts files up to 25 MB."),
+        |ui, app| {
+            let mut online = app.settings.groq_transcription;
+            let response = widgets::switch(ui, &mut online);
+            theme::reveal_focus(&response);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::CheckBox,
+                    ui.is_enabled(),
+                    online,
+                    "Transcribe online with Groq",
+                )
+            });
+            if response.changed() {
+                app.actions.push(Action::SetGroqTranscription(online));
+            }
+        },
     );
+    if app.settings.groq_transcription {
+        chats.row(
+            translated(locale, "Groq API key"),
+            translated(locale, "Use a free-tier key to avoid charges. Your system keyring stores it. Leave this field blank to keep the saved key."),
+            groq_key,
+        );
+    } else {
+        chats.row(
+            translated(locale, "Voice messages as text"),
+            translated(
+                locale,
+                "Adds Transcribe to voice messages. Works offline on this computer, after one download. Parakeet is the best for English; Nemotron also knows Hindi, Arabic, French, Spanish and more.",
+            ),
+            speech_model_picker,
+        );
+    }
     // macOS has no public API to pause other apps' media.
     if crate::media_pause::SUPPORTED {
         chats.toggle(
@@ -1303,6 +1331,46 @@ fn font_picker(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     theme::reveal_focus(&response.response);
+}
+
+fn groq_key(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let keys = &mut app.speech.keys;
+    let busy = keys.busy();
+    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+        ui.add_enabled_ui(!busy, |ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut *keys.input)
+                    .desired_width(222.0)
+                    .password(true)
+                    .hint_text("Paste Groq key"),
+            );
+            if edit.changed() {
+                keys.status = None;
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if (ui
+                    .add_enabled(!keys.input.trim().is_empty(), egui::Button::new("Save"))
+                    .clicked()
+                    || enter)
+                    && !keys.input.trim().is_empty()
+                {
+                    keys.update(false, ui.ctx().clone());
+                }
+                if ui.button("Remove").clicked() {
+                    keys.update(true, ui.ctx().clone());
+                }
+                if theme::link(ui, "Get free key", theme::medium(12.0), palette.accent).clicked() {
+                    app.actions
+                        .push(Action::OpenUrl("https://console.groq.com/keys".into()));
+                }
+            });
+        });
+        if let Some(status) = keys.status {
+            theme::text(ui, status, theme::regular(12.0), palette.secondary);
+        }
+    });
 }
 
 /// Custom: which model turns voice messages into text, and a way to have its

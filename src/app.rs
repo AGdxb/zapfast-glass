@@ -1725,7 +1725,8 @@ impl App {
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
         // A cache: what is in it can always be downloaded again.
-        let speech_folder = dirs.cache.join("speech");
+        let mut speech = crate::transcription::Speech::new(dirs.cache.join("speech"));
+        speech.set_online(settings.groq_transcription);
         let mut app = Self {
             dirs,
             settings,
@@ -1837,7 +1838,7 @@ impl App {
             video: crate::video::Player::new(waker.clone()),
             wrapped: None,
             wrapped_sequence: 0,
-            speech: crate::transcription::Speech::new(speech_folder),
+            speech,
             video_chat: None,
             video_status: None,
             video_wanted: None,
@@ -11062,11 +11063,16 @@ impl App {
                 );
             }
             Action::Transcribe { audio, download } => {
-                if let Some(model) = self.settings.speech_model {
+                if let Some(model) = self.settings.active_speech_model() {
                     self.speech.ask(audio, model, download, &self.waker);
                 }
             }
             Action::DismissTranscript(audio) => self.speech.dismiss(&audio),
+            Action::SetGroqTranscription(online) => {
+                self.speech.set_online(online);
+                self.settings.groq_transcription = online;
+                self.mark_settings_dirty();
+            }
             Action::SetSpeechModel(model) => {
                 self.settings.speech_model = model;
                 self.mark_settings_dirty();
